@@ -43,12 +43,20 @@ func Render(s State) string {
 			editorH = 4
 		}
 	}
-	bodyH := rows - 2 - editorH
+	footerH := 3
+	if rows < 12 {
+		footerH = 1
+	}
+	bodyH := rows - 1 - footerH - editorH
 	if bodyH < 3 {
 		bodyH = 3
-		editorH = rows - 2 - bodyH
+		editorH = rows - 1 - footerH - bodyH
 		if editorH < 0 {
 			editorH = 0
+			footerH = rows - 1 - bodyH
+			if footerH < 1 {
+				footerH = 1
+			}
 		}
 	}
 
@@ -78,7 +86,7 @@ func Render(s State) string {
 	if editorH > 0 {
 		lines = append(lines, renderEditor(s, cols, editorH, t)...)
 	}
-	lines = append(lines, renderFooter(s, cols, t))
+	lines = append(lines, renderKeybindsBar(s, cols, footerH, t)...)
 	return normaliseFrame(lines, cols, rows)
 }
 
@@ -168,16 +176,57 @@ func shortRef(ref string) string {
 	return r
 }
 
-func renderFooter(s State, cols int, t theme) string {
-	var text string
-	if s.Message != "" {
-		text = " ! " + s.Message + "   keys: tab j/k n/p hunk J/K file g/G c line C file e editor x del s send q cancel  scope: turn session workspace"
-		text = t.fg(cError).Render(text)
-	} else {
-		text = " keys: tab j/k n/p hunk J/K file g/G c line C file e editor x del s send q cancel  scope: turn session workspace"
-		text = t.fg(cDim).Render(text)
+func keybindText(s State) string {
+	switch {
+	case s.Editor:
+		return "enter save · esc cancel · ctrl-j newline"
+	case s.Focus == PaneFiles:
+		return "j/k move · {/} file · enter open · e hide · E content · Q queue · tab focus · s send · q quit"
+	case s.Focus == PaneQueue:
+		return "j/k move · enter jump · x delete · Q hide · e files · E content · tab focus · s send · q quit"
+	default:
+		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · O editor · e/E/Q panes · tab focus · s send · q quit"
 	}
-	return fit(text, cols)
+}
+
+func keybindTitle(s State) string {
+	switch {
+	case s.Editor:
+		return "keys · editor"
+	case s.Focus == PaneFiles:
+		return "keys · files"
+	case s.Focus == PaneQueue:
+		return "keys · queue"
+	default:
+		return "keys · content"
+	}
+}
+
+func renderKeybindsBar(s State, cols, h int, t theme) []string {
+	text := keybindText(s)
+	if s.Message != "" {
+		text = "! " + s.Message + "  ·  " + text
+	}
+	if h < 3 || cols < 10 {
+		return []string{fit(" "+text+" ", cols)}
+	}
+	title := keybindTitle(s)
+	topFill := cols - 7 - ansi.StringWidth(title)
+	if topFill < 0 {
+		topFill = 0
+	}
+	top := "╭─ " + title + " " + strings.Repeat("─", topFill) + "╮"
+	if w := ansi.StringWidth(top); w != cols {
+		top = fit(top, cols)
+	}
+	middle := fit(" "+text+" ", cols-2)
+	bottom := "╰" + strings.Repeat("─", maxInt(0, cols-2)) + "╯"
+	border := t.fg(cBorder)
+	return []string{
+		border.Render(top),
+		border.Render("│") + middle + border.Render("│"),
+		border.Render(bottom),
+	}
 }
 
 func paneBox(content []string, w, h int, focused bool, t theme) []string {

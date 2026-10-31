@@ -164,3 +164,55 @@ func TestEditorHandoffUsesOAndETogglesFiles(t *testing.T) {
 		t.Fatalf("editor target=%q,%d,%v", path, line, err)
 	}
 }
+
+func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
+	contexts := []struct {
+		name  string
+		setup func(*Model)
+		keys  []string
+	}{
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "O", "e", "E", "Q", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "tab", "s", "q"}},
+	}
+	tokens := map[string]string{
+		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",
+	}
+	for _, ctx := range contexts {
+		_, m := fixture(t)
+		ctx.setup(m)
+		text := keybindText(m.State)
+		for _, key := range ctx.keys {
+			token := tokens[key]
+			if token == "" {
+				token = key
+			}
+			if !strings.Contains(text, token) {
+				t.Fatalf("%s bar missing handled key %q: %q", ctx.name, key, text)
+			}
+		}
+	}
+	_, m := fixture(t)
+	m.State.Editor = true
+	for _, key := range []string{"enter", "esc", "ctrl-j"} {
+		if !strings.Contains(keybindText(m.State), key) {
+			t.Fatalf("editor bar missing %q: %q", key, keybindText(m.State))
+		}
+	}
+}
+
+func TestKeybindsBarUsesRoundedBorderAndTruncatesOneLine(t *testing.T) {
+	_, m := fixture(t)
+	for _, size := range []struct{ w, h int }{{120, 40}, {80, 30}, {30, 12}, {12, 8}} {
+		m.State.Width, m.State.Height = size.w, size.h
+		frame := Render(m.State)
+		checkFrame(t, frame, size.w, size.h)
+		lines := strings.Split(frame, "\n")
+		if size.h >= 12 {
+			bar := strings.Join(lines[len(lines)-3:], "\n")
+			if !strings.Contains(bar, "╭") || !strings.Contains(bar, "╰") || !strings.Contains(bar, "keys") {
+				t.Fatalf("%dx%d keybinds bar lacks a rounded border/title:\n%s", size.w, size.h, bar)
+			}
+		}
+	}
+}

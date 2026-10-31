@@ -96,6 +96,13 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Show context-aware keybindings
+    Given the cockpit is running
+    Then the bottom bar has a rounded border and a title
+    And it lists the keys handled in the focused pane, overlay or scope
+    And the entries change when focus changes
+    And narrow terminals truncate the bar instead of wrapping
+
   Scenario: Toggle panes without hiding everything
     Given the cockpit is showing the files, content and queue panes
     When the reviewer presses e, E or Q

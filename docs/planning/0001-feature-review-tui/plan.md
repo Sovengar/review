@@ -192,7 +192,8 @@ Phase: execution
 | Open the cockpit with no arguments | ✅ | 6d66307 |
 | Send without Pi prints the bundle | ✅ | 70d2637 |
 | Open the editor at the current file for more context | ✅ | 707861b |
-| Toggle panes without hiding everything | ✅ | T12SHA |
+| Toggle panes without hiding everything | ✅ | 5ec2cec |
+| Show context-aware keybindings | ✅ | T13SHA |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
 | List only changed files | ✅ | f93ad1d |
 | Selection loads the file automatically | ✅ | e9f978b |

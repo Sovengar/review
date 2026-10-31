@@ -641,15 +641,16 @@ Diagnostics go to stderr. Exit codes: 0 ok, 1 error, 2 usage.
 The cockpit is the only interactive surface; its handoff file is the Pi contract.
 
 Cockpit keys:
-  tab            cycle focus
+  tab            cycle focus through the visible panes
   j/k            move down/up (files, content or queue)
-  n/p            next/previous hunk, wrapping across files
-  J/K            next/previous changed file
+  J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
+  {/}            previous/next changed file
   g/G            first/last line of the content
   enter          open the selected file (selection loads automatically)
   c              comment on the line, or on the hunk header under the cursor
   C              comment on the whole file
-  e              open $EDITOR at the current file and line
+  e/E/Q          toggle the files/content/queue panes
+  O              open $EDITOR at the current file and line
   x              delete the selected queued comment
   s              send (or print the bundle when there is no handoff file)
   q              cancel

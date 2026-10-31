@@ -63,9 +63,13 @@ Feature: Review agent-authored changes from inside Pi
 
   Scenario: Navigate hunk by hunk
     Given the diff is displayed with several hunks across files
-    When the reviewer presses n or p
+    When the reviewer presses J or K, or ctrl+down or ctrl+up
     Then the cursor moves to the next or previous hunk, wrapping across files
-    And J and K move to the next and previous changed file
+    And each press visits exactly one hunk
+    And the content pane scrolls so the hunk header is visible
+    And the file selection follows when the hunk belongs to another file
+    And { and } move to the previous and next changed file
+    And a single changed file reports "only one changed file"
     And g and G move to the first and last line of the content
     And n and p insert characters while the comment editor is open
 

@@ -200,29 +200,29 @@ func TestHunkAndFileNavigationWraps(t *testing.T) {
 	if m.State.File.Path != "a.txt" {
 		t.Fatalf("initial file=%q", m.State.File.Path)
 	}
-	m.Update(KeyMsg{Key: "n"})
+	m.Update(KeyMsg{Key: "J"})
 	if m.State.HunkCursor != 1 || m.State.LineCursor != 19 {
-		t.Fatalf("first n: hunk=%d line=%d", m.State.HunkCursor, m.State.LineCursor)
-	}
-	m.Update(KeyMsg{Key: "n"})
-	if m.State.File.Path != "b.txt" || m.State.HunkCursor != 0 || m.State.LineCursor != 2 {
-		t.Fatalf("cross-file n: file=%q hunk=%d line=%d", m.State.File.Path, m.State.HunkCursor, m.State.LineCursor)
-	}
-	m.Update(KeyMsg{Key: "n"})
-	if m.State.File.Path != "a.txt" || m.State.HunkCursor != 0 {
-		t.Fatalf("wrapping n: file=%q hunk=%d", m.State.File.Path, m.State.HunkCursor)
-	}
-	m.Update(KeyMsg{Key: "p"})
-	if m.State.File.Path != "b.txt" || m.State.HunkCursor != 0 {
-		t.Fatalf("wrapping p: file=%q hunk=%d", m.State.File.Path, m.State.HunkCursor)
+		t.Fatalf("first J: hunk=%d line=%d", m.State.HunkCursor, m.State.LineCursor)
 	}
 	m.Update(KeyMsg{Key: "J"})
-	if m.State.File.Path != "a.txt" {
-		t.Fatalf("J wrapped to %q", m.State.File.Path)
+	if m.State.File.Path != "b.txt" || m.State.HunkCursor != 0 || m.State.LineCursor != 2 {
+		t.Fatalf("cross-file J: file=%q hunk=%d line=%d", m.State.File.Path, m.State.HunkCursor, m.State.LineCursor)
+	}
+	m.Update(KeyMsg{Key: "J"})
+	if m.State.File.Path != "a.txt" || m.State.HunkCursor != 0 {
+		t.Fatalf("wrapping J: file=%q hunk=%d", m.State.File.Path, m.State.HunkCursor)
 	}
 	m.Update(KeyMsg{Key: "K"})
+	if m.State.File.Path != "b.txt" || m.State.HunkCursor != 0 {
+		t.Fatalf("wrapping K: file=%q hunk=%d", m.State.File.Path, m.State.HunkCursor)
+	}
+	m.Update(KeyMsg{Key: "}"})
+	if m.State.File.Path != "a.txt" {
+		t.Fatalf("} wrapped to %q", m.State.File.Path)
+	}
+	m.Update(KeyMsg{Key: "{"})
 	if m.State.File.Path != "b.txt" {
-		t.Fatalf("K wrapped to %q", m.State.File.Path)
+		t.Fatalf("{ wrapped to %q", m.State.File.Path)
 	}
 	m.Update(KeyMsg{Key: "g"})
 	if m.State.LineCursor != 0 {
@@ -259,9 +259,9 @@ func TestContextSensitiveCommentScopes(t *testing.T) {
 		t.Fatalf("line comment input=%+v", svc.added)
 	}
 
-	m.Update(KeyMsg{Key: "n"})
+	m.Update(KeyMsg{Key: "J"})
 	if !m.State.CursorHeader {
-		t.Fatal("n did not put the cursor on the hunk header")
+		t.Fatal("J did not put the cursor on the hunk header")
 	}
 	m.Update(KeyMsg{Key: "c"})
 	for _, r := range "hunk" {

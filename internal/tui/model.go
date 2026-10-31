@@ -163,13 +163,13 @@ func (m *Model) Update(msg KeyMsg) bool {
 			m.State.LineCursor = maxInt(0, len(m.State.File.Lines)-1)
 			m.State.CursorHeader = false
 		}
-	case "n":
+	case "J", "ctrl-down":
 		m.gotoHunk(1)
-	case "p":
+	case "K", "ctrl-up":
 		m.gotoHunk(-1)
-	case "J":
+	case "}":
 		m.gotoFile(1)
-	case "K":
+	case "{":
 		m.gotoFile(-1)
 	case "enter":
 		if m.State.Focus == PaneFiles {
@@ -210,6 +210,10 @@ func (m *Model) gotoFile(d int) {
 	if n == 0 {
 		return
 	}
+	if n == 1 {
+		m.State.Message = "only one changed file"
+		return
+	}
 	m.State.FileCursor = ((m.State.FileCursor+d)%n + n) % n
 	if err := m.openPath(m.selectedPath()); err != nil {
 		m.State.LoadError = err.Error()
@@ -220,74 +224,57 @@ func (m *Model) gotoFile(d int) {
 	m.State.CursorHeader = false
 }
 
-func (m *Model) fileWithHunks(from, step int) int {
-	n := len(m.State.View.Files)
-	if n == 0 {
-		return -1
+type hunkPos struct{ file, hunk int }
+
+// hunkPositions is the reading-order list of every hunk in every file. Hunk
+// navigation is a single index into it, so a full cycle visits each hunk
+// exactly once and wraps across file boundaries.
+func (m *Model) hunkPositions() []hunkPos {
+	var out []hunkPos
+	for fi, f := range m.State.View.Files {
+		for hi := range f.Hunks {
+			out = append(out, hunkPos{file: fi, hunk: hi})
+		}
 	}
-	for i := 0; i < n; i++ {
-		idx := ((from+step*i)%n + n) % n
-		if len(m.State.View.Files[idx].Hunks) > 0 {
-			return idx
+	return out
+}
+
+func (m *Model) currentHunkIndex(positions []hunkPos) int {
+	for i, p := range positions {
+		if p.file == m.State.FileCursor && p.hunk == m.State.HunkCursor {
+			return i
 		}
 	}
 	return -1
 }
 
 func (m *Model) gotoHunk(d int) {
-	diff, ok := m.currentDiff()
-	if !ok || len(diff.Hunks) == 0 {
-		idx := m.fileWithHunks(m.State.FileCursor, d)
-		if idx < 0 {
-			return
-		}
-		m.State.FileCursor = idx
+	positions := m.hunkPositions()
+	if len(positions) == 0 {
+		m.State.Message = "no hunks in this scope"
+		return
+	}
+	cur := m.currentHunkIndex(positions)
+	next := 0
+	if cur >= 0 {
+		next = ((cur+d)%len(positions) + len(positions)) % len(positions)
+	} else if d < 0 {
+		next = len(positions) - 1
+	}
+	p := positions[next]
+	if p.file != m.State.FileCursor {
+		m.State.FileCursor = p.file
 		if err := m.openPath(m.selectedPath()); err != nil {
 			m.State.LoadError = err.Error()
 			return
 		}
 		m.pendingSelection = false
-		m.State.HunkCursor = 0
-		diff, ok = m.currentDiff()
-		if !ok || len(diff.Hunks) == 0 {
-			return
-		}
-		m.State.LineCursor = maxInt(0, diff.Hunks[0].NewStart-1)
-		m.State.CursorHeader = true
-		return
 	}
-	next := m.State.HunkCursor + d
-	if next >= 0 && next < len(diff.Hunks) {
-		m.State.HunkCursor = next
-		m.State.LineCursor = maxInt(0, diff.Hunks[next].NewStart-1)
-		m.State.CursorHeader = true
-		return
-	}
-	// Cross into the next/previous changed file with hunks.
-	idx := m.fileWithHunks(m.State.FileCursor+d, d)
-	if idx < 0 || idx == m.State.FileCursor {
-		m.State.HunkCursor = clamp(m.State.HunkCursor+d, 0, len(diff.Hunks)-1)
-		m.State.LineCursor = maxInt(0, diff.Hunks[m.State.HunkCursor].NewStart-1)
-		m.State.CursorHeader = true
-		return
-	}
-	m.State.FileCursor = idx
-	if err := m.openPath(m.selectedPath()); err != nil {
-		m.State.LoadError = err.Error()
-		return
-	}
-	m.pendingSelection = false
-	nd, ok := m.currentDiff()
-	if !ok || len(nd.Hunks) == 0 {
-		return
-	}
-	if d > 0 {
-		m.State.HunkCursor = 0
-	} else {
-		m.State.HunkCursor = len(nd.Hunks) - 1
-	}
-	m.State.LineCursor = maxInt(0, nd.Hunks[m.State.HunkCursor].NewStart-1)
+	m.State.HunkCursor = p.hunk
+	h := m.State.View.Files[p.file].Hunks[p.hunk]
+	m.State.LineCursor = maxInt(0, h.NewStart-1)
 	m.State.CursorHeader = true
+	m.State.Message = ""
 }
 
 func (m *Model) View() string { return Render(m.State) }

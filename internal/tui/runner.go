@@ -297,10 +297,24 @@ func (d *keyDecoder) Feed(b byte) []string {
 }
 
 func csiKey(params string, final byte) string {
+	modified := func(code string) bool {
+		for _, part := range strings.Split(params, ";") {
+			if part == code {
+				return true
+			}
+		}
+		return false
+	}
 	switch final {
 	case 'A':
+		if modified("5") {
+			return "ctrl-up"
+		}
 		return "k"
 	case 'B':
+		if modified("5") {
+			return "ctrl-down"
+		}
 		return "j"
 	case 'C':
 		return "l"

@@ -49,7 +49,8 @@ func TestCSIParametersAndModifiedKeysAreConsumedAtomically(t *testing.T) {
 		in   string
 		want []string
 	}{
-		{"\x1b[1;5B", []string{"j"}},
+		{"\x1b[1;5B", []string{"ctrl-down"}},
+		{"\x1b[1;5A", []string{"ctrl-up"}},
 		{"\x1b[1;2A", []string{"k"}},
 		{"\x1b[1;5C", []string{"l"}},
 		{"\x1b[1;5D", []string{"h"}},

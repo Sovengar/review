@@ -435,15 +435,15 @@ func TestPTYArrowAndModifiedCSIAdvanceExactlyOneFile(t *testing.T) {
 		return strings.Contains(f, "diff  src/main.go") && len(frameLines(f)) == 30
 	}, 3*time.Second)
 
-	// A modified CSI (ESC [ 1 ; 5 B) must also advance exactly one file, not
-	// leak "1;5B" as printable input.
+	// A modified CSI (ESC [ 1 ; 5 B) is ctrl+down: it moves exactly one hunk,
+	// stays in the same file, and never leaks "1;5B" as printable input.
 	p.write("\x1b[1;5B")
 	got := p.waitFor(func(s string) bool {
 		f := latestFrame(s)
-		return strings.Contains(f, "diff  src/nested/deep.go") && len(frameLines(f)) == 30
+		return strings.Contains(f, "diff  src/main.go") && strings.Contains(f, "hunk 2/") && len(frameLines(f)) == 30
 	}, 3*time.Second)
-	if strings.Contains(latestFrame(got), "diff  docs/readme.md") {
-		t.Fatal("modified CSI jumped backwards or replayed bytes")
+	if strings.Contains(latestFrame(got), "1;5B") {
+		t.Fatal("modified CSI leaked parameter bytes")
 	}
 	p.write("q")
 	p.waitExit(5 * time.Second)
@@ -531,7 +531,7 @@ func TestPTYHunkNavigationMovesBetweenHunks(t *testing.T) {
 		f := latestFrame(s)
 		return strings.Contains(f, "line-02-modified") && len(frameLines(f)) == 20
 	}, 5*time.Second)
-	p.write("n")
+	p.write("J")
 	frame := p.waitFor(func(s string) bool {
 		f := latestFrame(s)
 		return strings.Contains(f, "line-38-modified") && len(frameLines(f)) == 20
@@ -539,7 +539,7 @@ func TestPTYHunkNavigationMovesBetweenHunks(t *testing.T) {
 	if !strings.Contains(latestFrame(frame), "@@ ") {
 		t.Fatalf("hunk header missing after n:\n%s", latestFrame(frame))
 	}
-	p.write("p")
+	p.write("K")
 	p.waitFor(func(s string) bool {
 		f := latestFrame(s)
 		return strings.Contains(f, "line-02-modified") && len(frameLines(f)) == 20

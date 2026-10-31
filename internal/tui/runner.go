@@ -133,7 +133,7 @@ func run(svc Service, session, scope, handoffPath, delivery string, finish func(
 	}
 	dispatch := func(keys []string) (done bool) {
 		for _, key := range keys {
-			if key == "e" && editor != nil && !m.State.Editor {
+			if key == "O" && editor != nil && !m.State.Editor {
 				path, line, err := m.EditorTarget()
 				if err != nil {
 					m.State.Message = err.Error()

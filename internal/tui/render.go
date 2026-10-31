@@ -52,13 +52,24 @@ func Render(s State) string {
 		}
 	}
 
-	filesW, queueW, contentW := paneWidths(cols)
+	showFiles, showContent, showQueue := !s.HiddenFiles, !s.HiddenContent, !s.HiddenQueue
+	filesW, queueW, contentW := paneWidths(cols, showFiles, showContent, showQueue)
 	files := renderFilesPane(s, filesW, bodyH, t)
 	content := renderContentPane(s, contentW, bodyH, t)
 	queue := renderQueuePane(s, queueW, bodyH, t)
 	body := make([]string, bodyH)
 	for i := 0; i < bodyH; i++ {
-		body[i] = files[i] + content[i] + queue[i]
+		var line strings.Builder
+		if showFiles {
+			line.WriteString(files[i])
+		}
+		if showContent {
+			line.WriteString(content[i])
+		}
+		if showQueue {
+			line.WriteString(queue[i])
+		}
+		body[i] = line.String()
 	}
 
 	lines := make([]string, 0, rows)
@@ -71,31 +82,56 @@ func Render(s State) string {
 	return normaliseFrame(lines, cols, rows)
 }
 
-func paneWidths(cols int) (files, queue, content int) {
-	if cols >= 60 {
-		files = cols / 4
-		queue = cols / 3
-		if files < 20 {
-			files = 20
-		}
-		if queue < 24 {
-			queue = 24
-		}
-		content = cols - files - queue
-		if content < 20 {
-			content = 20
-			files = (cols - content) / 2
-			queue = cols - content - files
+func paneWidths(cols int, showFiles, showContent, showQueue bool) (files, queue, content int) {
+	if !showFiles && !showContent && !showQueue {
+		showContent = true
+	}
+	if showContent && !showFiles && !showQueue {
+		return 0, 0, cols
+	}
+	if !showContent {
+		if showFiles && showQueue {
+			files = cols / 2
+			queue = cols - files
+		} else if showFiles {
+			files = cols
+		} else if showQueue {
+			queue = cols
 		}
 		return
 	}
-	files = cols / 3
-	queue = cols / 3
+	if showFiles {
+		files = cols / 4
+		if files < 20 {
+			files = 20
+		}
+	}
+	if showQueue {
+		queue = cols / 3
+		if queue < 24 {
+			queue = 24
+		}
+	}
 	content = cols - files - queue
-	if content < 10 {
-		content = 10
-		files = (cols - content) / 2
-		queue = cols - content - files
+	if content < 20 {
+		content = 20
+		if showFiles && showQueue {
+			files = (cols - content) / 2
+			queue = cols - content - files
+		} else if showFiles {
+			files = cols - content
+		} else if showQueue {
+			queue = cols - content
+		}
+	}
+	if files < 0 {
+		files = 0
+	}
+	if queue < 0 {
+		queue = 0
+	}
+	if content < 0 {
+		content = 0
 	}
 	return
 }

@@ -89,12 +89,21 @@ Feature: Review agent-authored changes from inside Pi
 
   Scenario: Open the editor at the current file for more context
     Given the cockpit is showing a changed file at a line
-    When the reviewer presses e
+    When the reviewer presses O
     Then the cockpit stops its renderer and runs the editor with stdio inherited
     And the editor opens at the current file and line
     And comments created in the editor are not picked up yet
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
+
+  Scenario: Toggle panes without hiding everything
+    Given the cockpit is showing the files, content and queue panes
+    When the reviewer presses e, E or Q
+    Then that pane is hidden or shown again
+    And the visible panes release or reclaim their width
+    And the frame still fills cols x rows exactly
+    And focus moves to a visible pane
+    And hiding the last visible pane re-shows the content pane with a footer reason
 
   Scenario: A binary or oversized file is listed but not commentable
     Given the tree at the current ref contains a binary file and a file above the size cap

@@ -106,3 +106,61 @@ func TestSingleChangedFileFileNavigationIsVisible(t *testing.T) {
 		t.Fatal("no-op not visible in the footer")
 	}
 }
+
+func TestPaneTogglesReLayoutAndFrameStaysExact(t *testing.T) {
+	svc, m := fixture(t)
+	_ = svc
+	m.State.Width, m.State.Height = 100, 30
+	for _, key := range []string{"e", "e", "E", "E", "Q", "Q"} {
+		m.Update(KeyMsg{Key: key})
+		checkFrame(t, Render(m.State), 100, 30)
+	}
+	for _, cols := range []int{40, 80, 120, 200} {
+		for _, hidden := range [][3]bool{
+			{false, false, false},
+			{true, false, false},
+			{false, true, false},
+			{false, false, true},
+			{true, false, true},
+		} {
+			m.State.Width, m.State.Height = cols, 20
+			m.State.HiddenFiles, m.State.HiddenContent, m.State.HiddenQueue = hidden[0], hidden[1], hidden[2]
+			checkFrame(t, Render(m.State), cols, 20)
+		}
+	}
+}
+
+func TestCannotHideEveryPaneAndFocusFollowsVisibility(t *testing.T) {
+	_, m := fixture(t)
+	m.State.Focus = PaneFiles
+	m.Update(KeyMsg{Key: "e"})
+	if m.State.Focus != PaneContent {
+		t.Fatalf("focus stayed on hidden files pane: %v", m.State.Focus)
+	}
+	m.Update(KeyMsg{Key: "Q"})
+	m.Update(KeyMsg{Key: "E"})
+	if m.State.HiddenContent {
+		t.Fatal("hiding the last pane left every pane hidden")
+	}
+	if m.State.Message != "content pane re-shown: at least one pane stays visible" {
+		t.Fatalf("message=%q", m.State.Message)
+	}
+	if !strings.Contains(Render(m.State), "content pane re-shown") {
+		t.Fatal("reason not visible in the footer")
+	}
+}
+
+func TestEditorHandoffUsesOAndETogglesFiles(t *testing.T) {
+	_, m := fixture(t)
+	m.Update(KeyMsg{Key: "e"})
+	if !m.State.HiddenFiles || m.State.Editor {
+		t.Fatalf("e should hide files, not open the editor: hidden=%v editor=%v", m.State.HiddenFiles, m.State.Editor)
+	}
+	m.State.HiddenFiles = false
+	m.State.Focus = PaneContent
+	m.State.LineCursor = 1
+	path, line, err := m.EditorTarget()
+	if err != nil || path != "a.txt" || line != 2 {
+		t.Fatalf("editor target=%q,%d,%v", path, line, err)
+	}
+}

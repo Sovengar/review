@@ -43,6 +43,12 @@ type State struct {
 	Height int
 	// Color is false under NO_COLOR or TERM=dumb; the frame stays aligned.
 	Color bool
+
+	// Hidden panes zero-value to visible, so a bare State renders everything.
+	HiddenFiles   bool
+	HiddenContent bool
+	HiddenQueue   bool
+	InfoLine      bool
 }
 
 type KeyMsg struct{ Key string }
@@ -144,7 +150,13 @@ func (m *Model) Update(msg KeyMsg) bool {
 		}
 		return true
 	case "tab":
-		m.State.Focus = (m.State.Focus + 1) % 4
+		m.tabFocus()
+	case "e":
+		m.togglePane(PaneFiles)
+	case "E":
+		m.togglePane(PaneContent)
+	case "Q":
+		m.togglePane(PaneQueue)
 	case "j", "down":
 		m.move(1)
 	case "k", "up":
@@ -200,6 +212,52 @@ func (m *Model) Update(msg KeyMsg) bool {
 	return false
 }
 
+
+
+func (m *Model) visible(p Pane) bool {
+	switch p {
+	case PaneFiles:
+		return !m.State.HiddenFiles
+	case PaneContent:
+		return !m.State.HiddenContent
+	case PaneQueue:
+		return !m.State.HiddenQueue
+	}
+	return false
+}
+
+func (m *Model) tabFocus() {
+	for i := 1; i <= 4; i++ {
+		p := Pane((int(m.State.Focus) + i) % 4)
+		if m.visible(p) {
+			m.State.Focus = p
+			return
+		}
+	}
+}
+
+func (m *Model) togglePane(p Pane) {
+	switch p {
+	case PaneFiles:
+		m.State.HiddenFiles = !m.State.HiddenFiles
+	case PaneContent:
+		m.State.HiddenContent = !m.State.HiddenContent
+	case PaneQueue:
+		m.State.HiddenQueue = !m.State.HiddenQueue
+	}
+	if !m.visible(PaneFiles) && !m.visible(PaneContent) && !m.visible(PaneQueue) {
+		m.State.HiddenContent = false
+		m.State.Message = "content pane re-shown: at least one pane stays visible"
+	}
+	if !m.visible(m.State.Focus) {
+		for _, candidate := range []Pane{PaneContent, PaneFiles, PaneQueue} {
+			if m.visible(candidate) {
+				m.State.Focus = candidate
+				break
+			}
+		}
+	}
+}
 
 func (m *Model) currentDiff() (wire.FileDiff, bool) {
 	return findDiff(m.State.View, m.State.File.Path)

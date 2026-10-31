@@ -59,7 +59,7 @@ func TestUpdateNavigationEditorAndQueueDelete(t *testing.T) {
 	}
 	m.Update(KeyMsg{Key: "tab"})
 	m.Update(KeyMsg{Key: "tab"})
-	if m.State.Focus != PaneFiles {
+	if m.State.Focus != PaneContent {
 		t.Fatalf("focus=%v", m.State.Focus)
 	}
 	m.Update(KeyMsg{Key: "j"})

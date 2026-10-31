@@ -693,7 +693,7 @@ func TestPTYEditorHandoffRestoresTerminalAndCursor(t *testing.T) {
 	}, 3*time.Second)
 	beforeFrame := latestFrame(before)
 
-	p.write("e")
+	p.write("O")
 	after := p.waitFor(func(s string) bool {
 		marker := strings.LastIndex(s, "EDITOR-RAN")
 		draw := strings.LastIndex(s, "\x1b[H")

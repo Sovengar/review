@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"reviewcli.dev/review/internal/gitx"
+	"reviewcli.dev/review/internal/review"
 	"reviewcli.dev/review/internal/snapshot"
 	"reviewcli.dev/review/internal/wire"
 )
@@ -51,6 +52,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runSnapshot(args[1:], stdout, stderr)
 	case "clean":
 		return runClean(args[1:], stdout, stderr)
+	case "scope":
+		return runScope(args[1:], stdout, stderr)
+	case "tree":
+		return runTree(args[1:], stdout, stderr)
+	case "file":
+		return runFile(args[1:], stdout, stderr)
 	default:
 		err := fmt.Errorf("unknown command %q", cmd)
 		writeError(stdout, "usage", err.Error(), "")
@@ -103,6 +110,86 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	}
 	snap, err := m.Capture(*kind)
 	return report(stdout, stderr, snap, err)
+}
+
+func reorderArgs(args []string, valueFlags map[string]bool) []string {
+	var flags, positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") {
+			flags = append(flags, a)
+			if !strings.Contains(a, "=") && valueFlags[a] && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+			continue
+		}
+		positional = append(positional, a)
+	}
+	return append(flags, positional...)
+}
+
+func newService(session string) (*review.Service, error) {
+	repo, err := openRepo()
+	if err != nil {
+		return nil, err
+	}
+	return review.New(repo, session)
+}
+
+func runScope(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("scope", stderr)
+	session := addSessionFlag(fs, "default")
+	if err := fs.Parse(reorderArgs(args, map[string]bool{"--session": true, "-session": true})); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	if fs.NArg() != 1 {
+		return report(stdout, stderr, nil, usage("scope needs exactly one of turn|session|workspace"))
+	}
+	svc, err := newService(*session)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	view, err := svc.OpenScope(fs.Arg(0))
+	return report(stdout, stderr, view, err)
+}
+
+func runTree(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("tree", stderr)
+	ref := fs.String("at", "", "immutable ref")
+	if err := fs.Parse(args); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	if *ref == "" {
+		return report(stdout, stderr, nil, usage("tree needs --at REF"))
+	}
+	svc, err := newService("default")
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	tree, err := svc.ListTree(*ref)
+	return report(stdout, stderr, tree, err)
+}
+
+func runFile(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("file", stderr)
+	at := fs.String("at", "", "immutable ref")
+	side := fs.String("side", wire.SideNew, "new or old")
+	if err := fs.Parse(reorderArgs(args, map[string]bool{"--at": true, "-at": true, "--side": true, "-side": true})); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	if fs.NArg() != 1 || *at == "" {
+		return report(stdout, stderr, nil, usage("file needs PATH and --at REF"))
+	}
+	svc, err := newService("default")
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	file, err := svc.OpenFile(*at, fs.Arg(0), *side)
+	return report(stdout, stderr, file, err)
 }
 
 func runClean(args []string, stdout, stderr io.Writer) int {

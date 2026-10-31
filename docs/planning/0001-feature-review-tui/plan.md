@@ -182,10 +182,10 @@ Phase: execution
 | --- | --- | --- |
 | Capture a snapshot at a turn boundary | ✅ | |
 | Skip a snapshot when nothing changed | ✅ | |
-| Review the last turn | ⬜ | |
-| Review the whole session | ⬜ | |
-| Review the workspace at an immutable snapshot | ⬜ | |
-| The worktree moves while a workspace review is open | ⬜ | |
+| Review the last turn | ✅ | |
+| Review the whole session | ✅ | |
+| Review the workspace at an immutable snapshot | ✅ | |
+| The worktree moves while a workspace review is open | ✅ | |
 | Comment on a hunk | ⬜ | |
 | Comment on a line outside any diff | ⬜ | |
 | A binary or oversized file is listed but not commentable | ⬜ | |

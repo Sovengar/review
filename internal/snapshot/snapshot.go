@@ -218,10 +218,10 @@ func (m *Manager) ResolveScope(scope string) (wire.Refs, error) {
 		}
 		to := turns[len(turns)-1]
 		from := gitx.EmptyTree
-		if parent, ok, _ := m.Repo.ParentOf(to.Commit); ok {
+		if len(turns) > 1 {
+			from = turns[len(turns)-2].Ref
+		} else if parent, ok, _ := m.Repo.ParentOf(to.Commit); ok {
 			from = parent
-		} else if len(turns) > 1 {
-			from = turns[len(turns)-2].Commit
 		}
 		return wire.Refs{From: from, To: to.Ref}, nil
 	case ScopeSession:
@@ -232,11 +232,7 @@ func (m *Manager) ResolveScope(scope string) (wire.Refs, error) {
 		if len(turns) == 0 {
 			return wire.Refs{}, errors.New("no session snapshots")
 		}
-		from := turns[0].Ref
-		if parent, ok, _ := m.Repo.ParentOf(turns[0].Commit); ok {
-			from = parent
-		}
-		return wire.Refs{From: from, To: turns[len(turns)-1].Ref}, nil
+		return wire.Refs{From: turns[0].Ref, To: turns[len(turns)-1].Ref}, nil
 	case ScopeWorkspace:
 		snap, err := m.CaptureWorkspace()
 		if err != nil {

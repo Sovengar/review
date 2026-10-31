@@ -39,6 +39,10 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 		fmt.Print("\x1b[H\x1b[2J" + m.View())
 		b, err := r.ReadByte()
 		if err != nil {
+			if err == io.EOF {
+				fmt.Fprintln(os.Stderr, "review: input closed; no handoff written (cancel)")
+				return nil
+			}
 			return err
 		}
 		key := string(b)
@@ -96,5 +100,9 @@ func runLineMode(m *Model, in io.Reader, out io.Writer) error {
 			return nil
 		}
 	}
-	return sc.Err()
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "review: input closed; no handoff written (cancel)")
+	return nil
 }

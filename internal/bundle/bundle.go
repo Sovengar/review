@@ -30,6 +30,9 @@ func Build(scope string, refs wire.Refs, comments []wire.Comment) wire.Bundle {
 	})
 	md := Markdown(scope, refs, comments)
 	sum := sha256.Sum256([]byte(scope + "\x00" + refs.From + "\x00" + refs.To + "\x00" + md))
+	if comments == nil {
+		comments = []wire.Comment{}
+	}
 	return wire.Bundle{
 		BundleID: hex.EncodeToString(sum[:])[:16],
 		Scope:    scope,
@@ -73,11 +76,15 @@ func NewHandoff(action, delivery string, b wire.Bundle) (wire.Handoff, error) {
 	default:
 		return wire.Handoff{}, fmt.Errorf("invalid delivery %q", delivery)
 	}
+	comments := b.Comments
+	if comments == nil {
+		comments = []wire.Comment{}
+	}
 	rec := wire.Handoff{
 		V: wire.Version, Type: "handoff", ID: wire.NewID(),
 		TS:     time.Now().UTC().Format(time.RFC3339Nano),
 		Action: action, Delivery: delivery, BundleID: b.BundleID,
-		Markdown: b.Markdown, Comments: b.Comments,
+		Markdown: b.Markdown, Comments: comments,
 	}
 	return rec, nil
 }

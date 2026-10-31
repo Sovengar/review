@@ -4,16 +4,21 @@
 package review
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
+	"reviewcli.dev/review/internal/anchor"
 	"reviewcli.dev/review/internal/gitx"
 	"reviewcli.dev/review/internal/snapshot"
+	"reviewcli.dev/review/internal/store"
 	"reviewcli.dev/review/internal/wire"
 )
 
 type Service struct {
 	Repo      *gitx.Repo
 	Snapshots *snapshot.Manager
+	Store     *store.Store
 	Session   string
 }
 
@@ -22,7 +27,7 @@ func New(repo *gitx.Repo, session string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{Repo: repo, Snapshots: m, Session: session}, nil
+	return &Service{Repo: repo, Snapshots: m, Store: store.Open(repo.Root), Session: session}, nil
 }
 
 func (s *Service) OpenScope(scope string) (wire.View, error) {
@@ -34,11 +39,16 @@ func (s *Service) OpenScope(scope string) (wire.View, error) {
 	if err != nil {
 		return wire.View{}, err
 	}
+	comments, err := s.RefreshComments(refs.To)
+	if err != nil {
+		return wire.View{}, err
+	}
 	return wire.View{
-		Scope:   scope,
-		Session: s.Session,
-		Refs:    refs,
-		Files:   files,
+		Scope:    scope,
+		Session:  s.Session,
+		Refs:     refs,
+		Files:    files,
+		Comments: comments,
 		Capabilities: map[string]bool{
 			"tree": true, "file": true, "comment": true, "send": true,
 		},
@@ -81,4 +91,190 @@ func (s *Service) OpenFile(ref, path, side string) (wire.File, error) {
 		f.Side = wire.SideOld
 	}
 	return f, nil
+}
+
+type CommentInput struct {
+	ID              string
+	Session         string
+	Path            string
+	Side            string
+	StartLine       int
+	EndLine         int
+	SnapshotRef     string
+	HunkFingerprint string
+	ContextBefore   string
+	SelectedText    string
+	ContextAfter    string
+	Body            string
+	State           string
+}
+
+func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
+	if strings.TrimSpace(in.Body) == "" {
+		return wire.Comment{}, errors.New("comment body must not be empty")
+	}
+	session := in.Session
+	if session == "" {
+		session = s.Session
+	}
+	side := in.Side
+	if side == "" {
+		side = wire.SideNew
+	}
+	if in.SnapshotRef == "" {
+		return wire.Comment{}, errors.New("comment needs a snapshot ref")
+	}
+	if in.Path == "" {
+		return wire.Comment{}, errors.New("comment needs a path")
+	}
+	if !s.Repo.PathExists(in.SnapshotRef, in.Path) {
+		return wire.Comment{}, fmt.Errorf("path %q does not exist at %s", in.Path, in.SnapshotRef)
+	}
+	f, err := s.Repo.ReadFileLines(in.SnapshotRef, in.Path)
+	if err != nil {
+		return wire.Comment{}, err
+	}
+	if f.Binary || f.TooLarge {
+		kind := "binary"
+		if f.TooLarge {
+			kind = "oversized"
+		}
+		return wire.Comment{}, fmt.Errorf("%s file %q is not commentable", kind, in.Path)
+	}
+	if in.StartLine <= 0 || in.StartLine > len(f.Lines) {
+		return wire.Comment{}, fmt.Errorf("line %d outside %s at %s", in.StartLine, in.Path, in.SnapshotRef)
+	}
+	if in.EndLine == 0 {
+		in.EndLine = in.StartLine
+	}
+	if in.EndLine < in.StartLine || in.EndLine > len(f.Lines) {
+		return wire.Comment{}, fmt.Errorf("line range %d-%d outside %s", in.StartLine, in.EndLine, in.Path)
+	}
+	if in.SelectedText == "" {
+		parts := make([]string, 0, in.EndLine-in.StartLine+1)
+		for i := in.StartLine; i <= in.EndLine; i++ {
+			parts = append(parts, f.Lines[i-1].Text)
+		}
+		in.SelectedText = strings.Join(parts, "\n")
+	}
+	if in.ContextBefore == "" && in.StartLine > 1 {
+		in.ContextBefore = f.Lines[in.StartLine-2].Text
+	}
+	if in.ContextAfter == "" && in.EndLine < len(f.Lines) {
+		in.ContextAfter = f.Lines[in.EndLine].Text
+	}
+	c := wire.Comment{
+		ID:              in.ID,
+		Session:         session,
+		Path:            in.Path,
+		Side:            side,
+		StartLine:       in.StartLine,
+		EndLine:         in.EndLine,
+		SnapshotRef:     in.SnapshotRef,
+		HunkFingerprint: in.HunkFingerprint,
+		ContextBefore:   in.ContextBefore,
+		SelectedText:    in.SelectedText,
+		ContextAfter:    in.ContextAfter,
+		Body:            in.Body,
+		State:           in.State,
+	}
+	return s.Store.SaveComment(c)
+}
+
+func (s *Service) ListComments(ref string) ([]wire.Comment, error) {
+	if ref != "" {
+		return s.RefreshComments(ref)
+	}
+	comments, err := s.Store.ListComments(s.Session)
+	if err != nil {
+		return nil, err
+	}
+	return comments, nil
+}
+
+// RefreshComments reanchors only pending comments against ref. A pending
+// comment that cannot be placed uniquely is projected as stale without moving
+// its stored anchor.
+func (s *Service) RefreshComments(ref string) ([]wire.Comment, error) {
+	comments, err := s.Store.ListComments(s.Session)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]wire.Comment, 0, len(comments))
+	for _, c := range comments {
+		if c.State != wire.StatePending {
+			out = append(out, c)
+			continue
+		}
+		if !s.Repo.PathExists(ref, c.Path) {
+			c.State = wire.StateStale
+			out = append(out, c)
+			continue
+		}
+		f, err := s.Repo.ReadFileLines(ref, c.Path)
+		if err != nil || f.Binary || f.TooLarge {
+			c.State = wire.StateStale
+			out = append(out, c)
+			continue
+		}
+		content := joinLines(f.Lines)
+		start, end, ok := anchor.Reanchor(c, content)
+		if !ok {
+			c.State = wire.StateStale
+			out = append(out, c)
+			continue
+		}
+		if start != c.StartLine || end != c.EndLine || c.SnapshotRef != ref {
+			c.StartLine, c.EndLine, c.SnapshotRef = start, end, ref
+			if saved, err := s.Store.SaveComment(c); err == nil {
+				c = saved
+			}
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func joinLines(lines []wire.FileLine) string {
+	var b strings.Builder
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l.Text)
+	}
+	if len(lines) > 0 {
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (s *Service) UpdateComment(id, body, state string) (wire.Comment, error) {
+	c, err := s.Store.GetComment(id)
+	if err != nil {
+		return wire.Comment{}, err
+	}
+	if body != "" {
+		c.Body = body
+	}
+	if state != "" {
+		switch state {
+		case wire.StatePending, wire.StateSent, wire.StateResolved, wire.StateStale:
+			c.State = state
+		default:
+			return wire.Comment{}, fmt.Errorf("invalid comment state %q", state)
+		}
+	}
+	return s.Store.SaveComment(c)
+}
+
+func (s *Service) DeleteComment(id string) error { return s.Store.DeleteComment(id) }
+
+func (s *Service) Settle(kind string) (wire.Snapshot, []wire.Comment, error) {
+	snap, err := s.Snapshots.Capture(kind)
+	if err != nil {
+		return wire.Snapshot{}, nil, err
+	}
+	comments, err := s.RefreshComments(snap.Ref)
+	return snap, comments, err
 }

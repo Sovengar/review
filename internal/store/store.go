@@ -1,0 +1,210 @@
+// Package store owns the .review/ layout, flock-based operation locking and
+// atomic persistence for comments and sessions. Snapshots stay in git refs.
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"syscall"
+	"time"
+
+	"reviewcli.dev/review/internal/wire"
+)
+
+const Version = "1"
+
+type Store struct {
+	Root string // repository root
+	Dir  string // <root>/.review
+}
+
+func Open(repoRoot string) *Store {
+	return &Store{Root: repoRoot, Dir: filepath.Join(repoRoot, ".review")}
+}
+
+func (s *Store) path(parts ...string) string {
+	return filepath.Join(append([]string{s.Dir}, parts...)...)
+}
+
+func (s *Store) ensure() error {
+	for _, dir := range []string{s.Dir, s.path("sessions"), s.path("comments"), s.path("turns")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	version := s.path("version")
+	if _, err := os.Stat(version); errors.Is(err, os.ErrNotExist) {
+		if err := atomicWrite(version, []byte(Version+"\n")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withLock holds flock only for the duration of fn (one store operation).
+func (s *Store) withLock(exclusive bool, fn func() error) error {
+	if err := s.ensure(); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.path("lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	how := syscall.LOCK_SH
+	if exclusive {
+		how = syscall.LOCK_EX
+	}
+	if err := syscall.Flock(int(f.Fd()), how); err != nil {
+		return err
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return fn()
+}
+
+func atomicWrite(name string, data []byte) error {
+	dir := filepath.Dir(name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, name)
+}
+
+func (s *Store) SaveSession(session string) error {
+	return s.withLock(true, func() error {
+		dir := s.path("sessions", session)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		data, _ := json.MarshalIndent(map[string]any{"session": session, "updatedAt": time.Now().UTC().Format(time.RFC3339Nano)}, "", "  ")
+		return atomicWrite(filepath.Join(dir, "session.json"), append(data, '\n'))
+	})
+}
+
+func (s *Store) SaveTurn(session string, n int, rec wire.Snapshot) error {
+	return s.withLock(true, func() error {
+		data, err := json.MarshalIndent(rec, "", "  ")
+		if err != nil {
+			return err
+		}
+		return atomicWrite(s.path("turns", fmt.Sprintf("%s-%06d.json", session, n)), append(data, '\n'))
+	})
+}
+
+func validComment(c wire.Comment) error {
+	if c.Body == "" {
+		return errors.New("comment body must not be empty")
+	}
+	if c.Session == "" || c.Path == "" || c.StartLine <= 0 || c.EndLine < c.StartLine {
+		return errors.New("comment needs session, path and a valid line range")
+	}
+	if c.Side != wire.SideNew && c.Side != wire.SideOld {
+		return fmt.Errorf("invalid comment side %q", c.Side)
+	}
+	return nil
+}
+
+func (s *Store) SaveComment(c wire.Comment) (wire.Comment, error) {
+	if c.ID == "" {
+		c.ID = wire.NewID()
+	}
+	if c.State == "" {
+		c.State = wire.StatePending
+	}
+	if c.CreatedAt == "" {
+		c.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	if err := validComment(c); err != nil {
+		return wire.Comment{}, err
+	}
+	err := s.withLock(true, func() error {
+		data, err := json.MarshalIndent(c, "", "  ")
+		if err != nil {
+			return err
+		}
+		return atomicWrite(s.path("comments", c.ID+".json"), append(data, '\n'))
+	})
+	return c, err
+}
+
+func (s *Store) GetComment(id string) (wire.Comment, error) {
+	var c wire.Comment
+	err := s.withLock(false, func() error {
+		data, err := os.ReadFile(s.path("comments", id+".json"))
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, &c)
+	})
+	return c, err
+}
+
+func (s *Store) ListComments(session string) ([]wire.Comment, error) {
+	var out []wire.Comment
+	err := s.withLock(false, func() error {
+		entries, err := os.ReadDir(s.path("comments"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
+				continue
+			}
+			data, err := os.ReadFile(s.path("comments", e.Name()))
+			if err != nil {
+				return err
+			}
+			var c wire.Comment
+			if err := json.Unmarshal(data, &c); err != nil {
+				return fmt.Errorf("read comment %s: %w", e.Name(), err)
+			}
+			if session == "" || c.Session == session {
+				out = append(out, c)
+			}
+		}
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt == out[j].CreatedAt {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].CreatedAt < out[j].CreatedAt
+	})
+	return out, err
+}
+
+func (s *Store) DeleteComment(id string) error {
+	return s.withLock(true, func() error {
+		err := os.Remove(s.path("comments", id+".json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("comment %s not found", id)
+		}
+		return err
+	})
+}
+
+func (s *Store) HandoffPath() string { return s.path("handoff.json") }

@@ -58,6 +58,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runTree(args[1:], stdout, stderr)
 	case "file":
 		return runFile(args[1:], stdout, stderr)
+	case "comment":
+		return runComment(args[1:], stdout, stderr)
 	default:
 		err := fmt.Errorf("unknown command %q", cmd)
 		writeError(stdout, "usage", err.Error(), "")
@@ -190,6 +192,108 @@ func runFile(args []string, stdout, stderr io.Writer) int {
 	}
 	file, err := svc.OpenFile(*at, fs.Arg(0), *side)
 	return report(stdout, stderr, file, err)
+}
+
+func runComment(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return report(stdout, stderr, nil, usage("comment needs add|list|update|delete"))
+	}
+	sub := args[0]
+	args = args[1:]
+	switch sub {
+	case "add":
+		fs := newFlagSet("comment add", stderr)
+		session := addSessionFlag(fs, "default")
+		path := fs.String("path", "", "file path")
+		ref := fs.String("ref", "", "snapshot ref")
+		side := fs.String("side", wire.SideNew, "new or old")
+		start := fs.Int("start", 0, "start line")
+		end := fs.Int("end", 0, "end line")
+		body := fs.String("body", "", "comment body")
+		fp := fs.String("hunk-fingerprint", "", "hunk fingerprint")
+		before := fs.String("context-before", "", "context before")
+		selected := fs.String("selected-text", "", "selected text")
+		after := fs.String("context-after", "", "context after")
+		if err := fs.Parse(args); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		svc, err := newService(*session)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		c, err := svc.AddComment(review.CommentInput{
+			Path: *path, Side: *side, StartLine: *start, EndLine: *end,
+			SnapshotRef: *ref, HunkFingerprint: *fp, ContextBefore: *before,
+			SelectedText: *selected, ContextAfter: *after, Body: *body,
+		})
+		return report(stdout, stderr, c, err)
+	case "list":
+		fs := newFlagSet("comment list", stderr)
+		session := addSessionFlag(fs, "default")
+		at := fs.String("at", "", "ref used to project stale comments")
+		if err := fs.Parse(args); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		svc, err := newService(*session)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		ref := *at
+		if ref == "" {
+			turns, err := svc.Snapshots.TurnSnapshots()
+			if err != nil {
+				return report(stdout, stderr, nil, err)
+			}
+			if len(turns) > 0 {
+				ref = turns[len(turns)-1].Ref
+			}
+		}
+		comments, err := svc.ListComments(ref)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		return report(stdout, stderr, wire.Ack{OK: true, Message: fmt.Sprintf("%d comments", len(comments)), Comments: comments}, nil)
+	case "update":
+		fs := newFlagSet("comment update", stderr)
+		id := fs.String("id", "", "comment id")
+		body := fs.String("body", "", "new body")
+		state := fs.String("state", "", "new state")
+		if err := fs.Parse(reorderArgs(args, map[string]bool{"--id": true, "-id": true, "--body": true, "-body": true, "--state": true, "-state": true})); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		if fs.NArg() > 0 && *id == "" {
+			*id = fs.Arg(0)
+		}
+		svc, err := newService("default")
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		c, err := svc.UpdateComment(*id, *body, *state)
+		return report(stdout, stderr, c, err)
+	case "delete":
+		fs := newFlagSet("comment delete", stderr)
+		id := fs.String("id", "", "comment id")
+		if err := fs.Parse(reorderArgs(args, map[string]bool{"--id": true, "-id": true})); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		if fs.NArg() > 0 && *id == "" {
+			*id = fs.Arg(0)
+		}
+		svc, err := newService("default")
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		if err := svc.DeleteComment(*id); err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		return report(stdout, stderr, wire.Ack{OK: true, Message: "comment deleted"}, nil)
+	default:
+		return report(stdout, stderr, nil, usage("unknown comment subcommand %q", sub))
+	}
 }
 
 func runClean(args []string, stdout, stderr io.Writer) int {

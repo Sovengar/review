@@ -189,8 +189,9 @@ func (Error) RecordType() string { return "error" }
 
 type Ack struct {
 	Envelope
-	OK      bool   `json:"ok"`
-	Message string `json:"message,omitempty"`
+	OK       bool      `json:"ok"`
+	Message  string    `json:"message,omitempty"`
+	Comments []Comment `json:"comments,omitempty"`
 }
 
 func (Ack) RecordType() string { return "ack" }

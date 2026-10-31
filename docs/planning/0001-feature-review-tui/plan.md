@@ -186,11 +186,11 @@ Phase: execution
 | Review the whole session | ✅ | |
 | Review the workspace at an immutable snapshot | ✅ | |
 | The worktree moves while a workspace review is open | ✅ | |
-| Comment on a hunk | ⬜ | |
-| Comment on a line outside any diff | ⬜ | |
+| Comment on a hunk | ✅ | |
+| Comment on a line outside any diff | ✅ | |
 | A binary or oversized file is listed but not commentable | ⬜ | |
-| A comment survives the agent editing the same region | ⬜ | |
-| A comment that cannot be placed becomes stale | ⬜ | |
+| A comment survives the agent editing the same region | ✅ | |
+| A comment that cannot be placed becomes stale | ✅ | |
 | Send the review to Pi | ⬜ | |
 | Cancel the review | ⬜ | |
 | A crashed or timed-out cockpit sends nothing | ⬜ | |

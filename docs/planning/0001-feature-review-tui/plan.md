@@ -195,7 +195,8 @@ Phase: execution
 | Toggle panes without hiding everything | ✅ | 5ec2cec |
 | Show context-aware keybindings | ✅ | 2589b0c |
 | Show a quiet title bar | ✅ | 8465ee1 |
-| Show comment counts on the panes | ✅ | T16SHA |
+| Show comment counts on the panes | ✅ | d0518d6 |
+| Switch scope inside the cockpit | ✅ | T14SHA |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
 | List only changed files | ✅ | f93ad1d |
 | Selection loads the file automatically | ✅ | e9f978b |

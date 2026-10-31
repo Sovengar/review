@@ -159,6 +159,12 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.togglePane(PaneQueue)
 	case "i":
 		m.State.InfoLine = !m.State.InfoLine
+	case "1":
+		m.switchScope("turn")
+	case "2":
+		m.switchScope("session")
+	case "3":
+		m.switchScope("workspace")
 	case "j", "down":
 		m.move(1)
 	case "k", "up":
@@ -215,6 +221,41 @@ func (m *Model) Update(msg KeyMsg) bool {
 }
 
 
+
+
+func (m *Model) switchScope(scope string) {
+	view, err := m.Service.OpenScope(scope)
+	if err != nil {
+		m.State.Message = err.Error()
+		return
+	}
+	sort.SliceStable(view.Files, func(i, j int) bool { return view.Files[i].Path < view.Files[j].Path })
+	tree, err := m.Service.ListTree(view.Refs.To)
+	if err != nil {
+		m.State.Message = err.Error()
+		return
+	}
+	m.State.Scope = scope
+	m.State.View = view
+	m.State.Tree = tree
+	m.State.Comments = view.Comments
+	m.State.FileCursor = 0
+	m.State.LineCursor = 0
+	m.State.HunkCursor = 0
+	m.State.QueueCursor = 0
+	m.State.CursorHeader = false
+	m.State.LoadError = ""
+	m.State.Message = ""
+	m.cache = make(map[string]wire.File)
+	m.pendingSelection = false
+	if len(view.Files) == 0 {
+		m.State.File = wire.File{}
+		return
+	}
+	if err := m.openPath(view.Files[0].Path); err != nil {
+		m.State.LoadError = err.Error()
+	}
+}
 
 func (m *Model) visible(p Pane) bool {
 	switch p {

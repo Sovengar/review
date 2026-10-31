@@ -188,16 +188,26 @@ func shortRef(ref string) string {
 	return r
 }
 
+func scopeSegment(s State) string {
+	label := func(scope string) string {
+		if s.Scope == scope {
+			return "[" + strings.ToUpper(scope) + "]"
+		}
+		return scope
+	}
+	return "1 " + label("turn") + " · 2 " + label("session") + " · 3 " + label("workspace")
+}
+
 func keybindText(s State) string {
 	switch {
 	case s.Editor:
 		return "enter save · esc cancel · ctrl-j newline"
 	case s.Focus == PaneFiles:
-		return "j/k move · {/} file · enter open · e hide · E content · Q queue · i info · tab focus · s send · q quit"
+		return "j/k move · {/} file · enter open · e hide · E content · Q queue · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	case s.Focus == PaneQueue:
-		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · tab focus · s send · q quit"
+		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	default:
-		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · O editor · e/E/Q panes · i info · tab focus · s send · q quit"
+		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · O editor · e/E/Q panes · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	}
 }
 

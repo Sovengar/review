@@ -96,6 +96,16 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Switch scope inside the cockpit
+    Given the cockpit is showing one scope
+    When the reviewer presses 1, 2 or 3
+    Then the view is re-resolved through the core for turn, session or workspace
+    And the file list, content and comments come from the new scope
+    And the selection resets to the first file
+    And the active scope appears in the title and is highlighted in the keybind bar
+    When the new scope cannot be resolved
+    Then the footer shows the reason and the current scope stays open
+
   Scenario: Show comment counts on the panes
     Given the cockpit is showing a scope and a file
     Then the content pane border reads "Total comments N · this file M"

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -171,9 +172,9 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		setup func(*Model)
 		keys  []string
 	}{
-		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "O", "e", "E", "Q", "i", "tab", "s", "q"}},
-		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "tab", "s", "q"}},
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "1", "2", "3", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "O", "e", "E", "Q", "i", "1", "2", "3", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "1", "2", "3", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
 		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",
@@ -288,5 +289,107 @@ func TestCommentAddAndDeleteRefreshCountsImmediately(t *testing.T) {
 	}
 	if !strings.Contains(Render(m.State), "Total comments 1 · this file 1") {
 		t.Fatalf("add did not refresh the border title:\n%s", Render(m.State))
+	}
+}
+
+type scopeFake struct {
+	*fakeService
+	views map[string]wire.View
+	errs  map[string]error
+}
+
+func (f *scopeFake) OpenScope(scope string) (wire.View, error) {
+	if err := f.errs[scope]; err != nil {
+		return wire.View{}, err
+	}
+	if v, ok := f.views[scope]; ok {
+		return v, nil
+	}
+	return f.fakeService.OpenScope(scope)
+}
+
+func scopeFixture(t *testing.T) (*scopeFake, *Model) {
+	t.Helper()
+	base, _ := fixture(t)
+	views := map[string]wire.View{
+		"turn": {Scope: "turn", Refs: wire.Refs{From: "t0", To: "t1"}, Files: []wire.FileDiff{
+			{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "a"}}},
+		}, Comments: []wire.Comment{{ID: "turn-c", Path: "a.txt", StartLine: 1, Body: "turn note", State: wire.StatePending}}},
+		"session": {Scope: "session", Refs: wire.Refs{From: "s0", To: "s1"}, Files: []wire.FileDiff{
+			{Path: "b.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -2 +2 @@", NewStart: 2, Fingerprint: "b"}}},
+		}, Comments: []wire.Comment{{ID: "session-c", Path: "b.txt", StartLine: 2, Body: "session note", State: wire.StatePending}}},
+		"workspace": {Scope: "workspace", Refs: wire.Refs{From: "w0", To: "w1"}, Files: []wire.FileDiff{
+			{Path: "c.txt", Status: "modified"},
+		}, Comments: nil},
+	}
+	svc := &scopeFake{fakeService: base, views: views, errs: map[string]error{}}
+	for path := range map[string]bool{"a.txt": true, "b.txt": true, "c.txt": true} {
+		base.files[path] = wire.File{Path: path, Lines: []wire.FileLine{{N: 1, Text: "one"}, {N: 2, Text: "two"}}}
+	}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, m
+}
+
+func TestScopeSwitchResetsSelectionAndComments(t *testing.T) {
+	svc, m := scopeFixture(t)
+	m.State.Focus = PaneContent
+	m.State.LineCursor = 1
+	m.State.HunkCursor = 1
+	m.State.QueueCursor = 1
+	m.Update(KeyMsg{Key: "2"})
+	if m.State.Scope != "session" || m.State.File.Path != "b.txt" || m.State.FileCursor != 0 {
+		t.Fatalf("session switch: scope=%q file=%q cursor=%d", m.State.Scope, m.State.File.Path, m.State.FileCursor)
+	}
+	if m.State.LineCursor != 0 || m.State.HunkCursor != 0 || m.State.QueueCursor != 0 {
+		t.Fatalf("selection not reset: line=%d hunk=%d queue=%d", m.State.LineCursor, m.State.HunkCursor, m.State.QueueCursor)
+	}
+	if len(m.State.Comments) != 1 || m.State.Comments[0].ID != "session-c" {
+		t.Fatalf("comments did not switch: %+v", m.State.Comments)
+	}
+	m.Update(KeyMsg{Key: "3"})
+	if m.State.Scope != "workspace" || m.State.File.Path != "c.txt" {
+		t.Fatalf("workspace switch: scope=%q file=%q", m.State.Scope, m.State.File.Path)
+	}
+	if len(m.State.Comments) != 0 {
+		t.Fatalf("workspace leaked comments: %+v", m.State.Comments)
+	}
+	m.Update(KeyMsg{Key: "1"})
+	if m.State.Scope != "turn" || m.State.File.Path != "a.txt" {
+		t.Fatalf("turn switch: scope=%q file=%q", m.State.Scope, m.State.File.Path)
+	}
+	_ = svc
+}
+
+func TestScopeSwitchFailureStaysPutAndExplains(t *testing.T) {
+	svc, m := scopeFixture(t)
+	svc.errs["turn"] = errors.New("no turn snapshots")
+	m.Update(KeyMsg{Key: "2"})
+	before := m.State.Scope
+	m.Update(KeyMsg{Key: "1"})
+	if m.State.Scope != before {
+		t.Fatalf("failed switch moved scope to %q", m.State.Scope)
+	}
+	if !strings.Contains(m.State.Message, "no turn snapshots") || !strings.Contains(Render(m.State), "no turn snapshots") {
+		t.Fatalf("failure reason missing: %q", m.State.Message)
+	}
+}
+
+func TestScopeIsVisibleInTitleAndKeybindBar(t *testing.T) {
+	_, m := scopeFixture(t)
+	m.State.Width, m.State.Height = 160, 30
+	for _, tc := range []struct {
+		key, scope, title string
+	}{{"1", "turn", "TURN"}, {"2", "session", "SESSION"}, {"3", "workspace", "WORKSPACE"}} {
+		m.Update(KeyMsg{Key: tc.key})
+		frame := Render(m.State)
+		if !strings.Contains(strings.Split(frame, "\n")[0], tc.title) {
+			t.Fatalf("%s missing from title:\n%s", tc.title, frame)
+		}
+		if !strings.Contains(frame, "["+tc.title+"]") {
+			t.Fatalf("%s not highlighted in keybind bar:\n%s", tc.title, frame)
+		}
 	}
 }

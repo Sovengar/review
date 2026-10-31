@@ -242,6 +242,40 @@ func renderKeybindsBar(s State, cols, h int, t theme) []string {
 }
 
 func paneBox(content []string, w, h int, focused bool, t theme) []string {
+	return paneBoxTitle(content, w, h, focused, "", t)
+}
+
+func paneTopBorder(w int, title string, focused bool, t theme) string {
+	if w < 4 {
+		w = 4
+	}
+	text := ""
+	if title != "" {
+		text = " " + title + " "
+	}
+	maxText := w - 3
+	if maxText < 0 {
+		maxText = 0
+	}
+	if ansi.StringWidth(text) > maxText {
+		text = ansi.Truncate(text, maxText, "…")
+	}
+	fill := w - 3 - ansi.StringWidth(text)
+	if fill < 0 {
+		fill = 0
+	}
+	top := "╭─" + text + strings.Repeat("─", fill) + "╮"
+	if t.enabled {
+		color := cBorder
+		if focused {
+			color = cActive
+		}
+		return t.fg(color).Render(top)
+	}
+	return top
+}
+
+func paneBoxTitle(content []string, w, h int, focused bool, title string, t theme) []string {
 	if w < 4 {
 		w = 4
 	}
@@ -275,6 +309,9 @@ func paneBox(content []string, w, h int, focused bool, t theme) []string {
 	}
 	if len(out) > h {
 		out = out[:h]
+	}
+	if len(out) > 0 {
+		out[0] = paneTopBorder(w, title, focused, t)
 	}
 	for i := range out {
 		out[i] = fit(out[i], w)
@@ -373,26 +410,33 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if innerH < 1 {
 		innerH = 1
 	}
+	commentCount := 0
+	for _, c := range s.Comments {
+		if c.Path == s.File.Path {
+			commentCount++
+		}
+	}
+	paneTitle := fmt.Sprintf("Total comments %d · this file %d", len(s.Comments), commentCount)
 	if s.LoadError != "" {
-		return paneBox([]string{
+		return paneBoxTitle([]string{
 			t.bold(cFile).Render("file  " + s.File.Path),
 			t.fg(cDel).Render("could not load: " + s.LoadError),
-		}, w, h, s.Focus == PaneContent, t)
+		}, w, h, s.Focus == PaneContent, paneTitle, t)
 	}
 	if s.File.Path == "" {
-		return paneBox([]string{t.bold(cFile).Render("file"), t.fg(cDim).Render("select a file")}, w, h, s.Focus == PaneContent, t)
+		return paneBoxTitle([]string{t.bold(cFile).Render("file"), t.fg(cDim).Render("select a file")}, w, h, s.Focus == PaneContent, paneTitle, t)
 	}
 	if s.File.Binary {
-		return paneBox([]string{
+		return paneBoxTitle([]string{
 			t.bold(cFile).Render("file  " + s.File.Path),
 			t.fg(cDel).Render("binary file — content unavailable, comments disabled"),
-		}, w, h, s.Focus == PaneContent, t)
+		}, w, h, s.Focus == PaneContent, paneTitle, t)
 	}
 	if s.File.TooLarge {
-		return paneBox([]string{
+		return paneBoxTitle([]string{
 			t.bold(cFile).Render("file  " + s.File.Path),
 			t.fg(cDel).Render("file exceeds 1 MiB — content unavailable, comments disabled"),
-		}, w, h, s.Focus == PaneContent, t)
+		}, w, h, s.Focus == PaneContent, paneTitle, t)
 	}
 
 	diff, isDiff := findDiff(s.View, s.File.Path)
@@ -450,7 +494,7 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if len(lines) == 0 {
 		content = append(content, t.fg(cDim).Render("(empty file)"))
 	}
-	return paneBox(content, w, h, s.Focus == PaneContent, t)
+	return paneBoxTitle(content, w, h, s.Focus == PaneContent, paneTitle, t)
 }
 
 func fileLines(s State, t theme) []contentLine {

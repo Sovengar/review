@@ -35,7 +35,9 @@ func (f *fakeService) OpenFile(ref, path, side string) (wire.File, error) {
 }
 func (f *fakeService) AddComment(in review.CommentInput) (wire.Comment, error) {
 	f.added = append(f.added, in)
-	return wire.Comment{ID: "c", Path: in.Path, StartLine: in.StartLine, EndLine: in.EndLine, Body: in.Body, State: wire.StatePending}, nil
+	c := wire.Comment{ID: "c", Path: in.Path, Side: in.Side, Scope: in.Scope, StartLine: in.StartLine, EndLine: in.EndLine, Body: in.Body, State: wire.StatePending}
+	f.view.Comments = append(f.view.Comments, c)
+	return c, nil
 }
 func (f *fakeService) DeleteComment(id string) error { f.deleted = append(f.deleted, id); return nil }
 func (f *fakeService) MarkSent(ids []string) error   { return nil }

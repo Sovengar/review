@@ -252,3 +252,41 @@ func TestTitleBarTruncatesInsteadOfWrapping(t *testing.T) {
 		checkFrame(t, Render(m.State), cols, 20)
 	}
 }
+
+func TestContentBorderTitleCountsAllAndThisFile(t *testing.T) {
+	svc, m := fixture(t)
+	svc.view.Comments = append(svc.view.Comments,
+		wire.Comment{ID: "x", Path: "a.txt", Scope: wire.ScopeLine, StartLine: 1, Body: "other a"},
+		wire.Comment{ID: "y", Path: "bin.dat", Scope: wire.ScopeFile, Body: "binary file note"},
+	)
+	m.State.Comments = svc.view.Comments
+	m.State.Width, m.State.Height = 120, 30
+	frame := Render(m.State)
+	if !strings.Contains(frame, "Total comments 3 · this file 2") {
+		t.Fatalf("content border count title missing:\n%s", frame)
+	}
+	if !strings.Contains(frame, "queue (3)") {
+		t.Fatalf("queue title count missing:\n%s", frame)
+	}
+	m.State.Comments = m.State.Comments[:1]
+	if !strings.Contains(Render(m.State), "Total comments 1 · this file 1") {
+		t.Fatalf("counts did not update after a delete:\n%s", Render(m.State))
+	}
+}
+
+func TestCommentAddAndDeleteRefreshCountsImmediately(t *testing.T) {
+	svc, m := fixture(t)
+	svc.view.Comments = nil
+	m.State.Comments = nil
+	m.State.Focus = PaneContent
+	m.State.LineCursor = 1
+	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "z"})
+	m.Update(KeyMsg{Key: "enter"})
+	if len(svc.added) != 1 {
+		t.Fatalf("comment not added: %+v", svc.added)
+	}
+	if !strings.Contains(Render(m.State), "Total comments 1 · this file 1") {
+		t.Fatalf("add did not refresh the border title:\n%s", Render(m.State))
+	}
+}

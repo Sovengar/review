@@ -96,6 +96,12 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Show comment counts on the panes
+    Given the cockpit is showing a scope and a file
+    Then the content pane border reads "Total comments N · this file M"
+    And the queue pane title reads "queue N"
+    And both counts update immediately after adding or deleting a comment
+
   Scenario: Show a quiet title bar
     Given the cockpit is running
     Then the title shows review and the active scope

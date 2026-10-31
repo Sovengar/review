@@ -52,6 +52,7 @@ type State struct {
 	HiddenQueue   bool
 	InfoLine      bool
 	Presentation  string
+	Layout        string
 
 	SearchEditing bool
 	SearchActive  bool
@@ -182,6 +183,8 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.State.InfoLine = !m.State.InfoLine
 	case "p":
 		m.togglePresentation()
+	case "v":
+		m.cycleLayout()
 	case "1":
 		m.switchScope("turn")
 	case "2":
@@ -251,6 +254,18 @@ func (m *Model) Update(msg KeyMsg) bool {
 		}
 	}
 	return false
+}
+
+func (m *Model) cycleLayout() {
+	switch m.State.Layout {
+	case "", "unified":
+		m.State.Layout = "split"
+	case "split":
+		m.State.Layout = "auto"
+	default:
+		m.State.Layout = "unified"
+	}
+	m.State.Message = "layout: " + m.State.Layout
 }
 
 func (m *Model) presentationFor(path string) string {

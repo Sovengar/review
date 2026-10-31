@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
@@ -198,16 +199,26 @@ func scopeSegment(s State) string {
 	return "1 " + label("turn") + " · 2 " + label("session") + " · 3 " + label("workspace")
 }
 
+func layoutSegment(s State) string {
+	if s.Layout == "" {
+		return "unified"
+	}
+	if s.Layout == "auto" {
+		return "auto (" + effectiveLayout(s) + ")"
+	}
+	return s.Layout
+}
+
 func keybindText(s State) string {
 	switch {
 	case s.Editor:
 		return "enter save · esc cancel · ctrl-j newline"
 	case s.Focus == PaneFiles:
-		return "j/k move · {/} file · enter open · e hide · E content · Q queue · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
+		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · j/k move · {/} file · enter open · e hide · E content · Q queue · i info · / n/N search · v layout · tab focus · s send · q quit"
 	case s.Focus == PaneQueue:
-		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
+		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · v layout · tab focus · s send · q quit"
 	default:
-		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · p presentation · O editor · e/E/Q panes · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
+		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · p presentation · O editor · e/E/Q panes · i info · / n/N search · v layout · tab focus · s send · q quit"
 	}
 }
 
@@ -460,7 +471,7 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if isDiff && len(diff.Hunks) > 0 && s.Presentation != "file" {
 		title = fileHeaderText(s, diff, t)
 		rule := t.fg(cBorder).Render(strings.Repeat("─", maxInt(1, w-4)))
-		lines = append([]contentLine{{text: rule}}, diffLines(s, diff, t)...)
+		lines = append([]contentLine{{text: rule}}, renderDiffLines(s, diff, t, w)...)
 	} else {
 		if s.Presentation == "file" {
 			title = "file  " + s.File.Path + t.fg(cDim).Render("  (full file)")
@@ -734,6 +745,140 @@ func searchHighlightLine(t theme, raw string, s State, matches []searchMatch, fi
 	}
 	b.WriteString(text[pos:])
 	return b.String(), true
+}
+
+func effectiveLayout(s State) string {
+	layout := s.Layout
+	if layout == "" || layout == "unified" {
+		return "unified"
+	}
+	if layout == "split" {
+		return "split"
+	}
+	if layout == "auto" {
+		if s.Width >= 160 {
+			return "split"
+		}
+		return "unified"
+	}
+	return "unified"
+}
+
+func renderDiffLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
+	if effectiveLayout(s) == "split" {
+		return splitLines(s, d, t, w)
+	}
+	return diffLines(s, d, t)
+}
+
+// splitSideLine is splitSide without needing the whole diff path.
+func splitSideLine(s State, t theme, lexer chroma.Lexer, path string, l wire.DiffLine, number int, sign, color, side string, width int, matches []searchMatch, fileIdx, hi int, withInline bool) (string, bool) {
+	if width <= 0 || number <= 0 {
+		return strings.Repeat(" ", maxInt(0, width)), false
+	}
+	cur := number == s.LineCursor+1
+	marker := " "
+	if cur {
+		marker = "▸"
+	}
+	text := highlightLine(t, lexer, l.Text)
+	if len(matches) > 0 {
+		if highlighted, ok := searchHighlightLine(t, l.Text, s, matches, fileIdx, hi, number, side); ok {
+			text = highlighted
+		}
+	}
+	inline := ""
+	if withInline && (!s.Editor || s.LineCursor+1 != number) {
+		inline = inlineComments(s, path, number, side, t)
+	}
+	gutter := t.fg(color).Render(fmt.Sprintf("%s %4d %s", marker, number, sign))
+	return fit(gutter+" "+text+inline, width), cur
+}
+
+func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
+	lexer := lexerFor(d.Path, s.File.Language)
+	innerW := maxInt(10, w-2)
+	sep := t.fg(cBorder).Render("│")
+	leftW := (innerW - 1) / 2
+	rightW := innerW - 1 - leftW
+	fileIdx := 0
+	for fi, f := range s.View.Files {
+		if f.Path == d.Path {
+			fileIdx = fi
+			break
+		}
+	}
+	var searchMatches []searchMatch
+	if s.SearchActive && s.SearchQuery != "" {
+		searchMatches, _ = buildSearchMatches(s.View, s.SearchQuery)
+	}
+	total, offset := 0, 0
+	for _, f := range s.View.Files {
+		if f.Path == d.Path {
+			break
+		}
+		offset += len(f.Hunks)
+	}
+	for _, f := range s.View.Files {
+		total += len(f.Hunks)
+	}
+	var out []contentLine
+	for hi, h := range d.Hunks {
+		if hi > 0 {
+			out = append(out, contentLine{text: ""})
+		}
+		decl := declarationAbove(s.File.Lines, h.NewStart)
+		if d.Status == "deleted" {
+			decl = declarationAbove(s.File.Lines, h.OldStart)
+		}
+		headerText := h.Header
+		if decl != "" {
+			headerText += "  " + decl
+		}
+		headerText += fmt.Sprintf("  (hunk %d/%d)", offset+hi+1, total)
+		headerCurrent := s.CursorHeader && hi == s.HunkCursor
+		if headerCurrent {
+			headerText = "▸ " + headerText
+		}
+		out = append(out, contentLine{text: t.bold(cHunk).Render(headerText), bg: "234", current: headerCurrent})
+		if hc := hunkComments(s, d.Path, h.Fingerprint); len(hc) > 0 {
+			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})
+		}
+
+		var dels, adds []wire.DiffLine
+		flush := func() {
+			n := maxInt(len(dels), len(adds))
+			for i := 0; i < n; i++ {
+				left, lc := strings.Repeat(" ", leftW), false
+				right, rc := strings.Repeat(" ", rightW), false
+				if i < len(dels) {
+					l := dels[i]
+					left, lc = splitSideLine(s, t, lexer, d.Path, l, l.OldLine, "-", cDel, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
+				}
+				if i < len(adds) {
+					l := adds[i]
+					right, rc = splitSideLine(s, t, lexer, d.Path, l, l.NewLine, "+", cAdd, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+				}
+				out = append(out, contentLine{text: left + sep + right, current: lc || rc})
+			}
+			dels, adds = nil, nil
+		}
+		for _, l := range h.Lines {
+			switch l.Kind {
+			case "del":
+				dels = append(dels, l)
+			case "add":
+				adds = append(adds, l)
+			default:
+				flush()
+				left, _ := splitSideLine(s, t, lexer, d.Path, l, l.OldLine, " ", cText, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
+				right, rc := splitSideLine(s, t, lexer, d.Path, l, l.NewLine, " ", cText, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+				out = append(out, contentLine{text: left + sep + right, current: rc})
+			}
+		}
+		flush()
+	}
+	return out
 }
 
 func renderQueuePane(s State, w, h int, t theme) []string {

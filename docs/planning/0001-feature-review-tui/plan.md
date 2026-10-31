@@ -199,7 +199,8 @@ Phase: execution
 | Switch scope inside the cockpit | ✅ | 2dbcfc6 |
 | Navigate between comments | ✅ | 29a3043 |
 | Search the scope | ✅ | 0f7200e |
-| Toggle a file between diff and full-file presentation | ✅ | T22SHA |
+| Toggle a file between diff and full-file presentation | ✅ | 69012a9 |
+| Switch between unified, split and auto layouts | ✅ | T17SHA |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
 | List only changed files | ✅ | f93ad1d |
 | Selection loads the file automatically | ✅ | e9f978b |

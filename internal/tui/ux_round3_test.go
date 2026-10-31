@@ -172,9 +172,9 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		setup func(*Model)
 		keys  []string
 	}{
-		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "p", "O", "e", "E", "Q", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
-		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "/", "n", "N", "v", "1", "2", "3", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "p", "O", "e", "E", "Q", "i", "/", "n", "N", "v", "1", "2", "3", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "/", "n", "N", "v", "1", "2", "3", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
 		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",
@@ -714,5 +714,173 @@ func TestHunkNavigationInFilePresentationLandsOnHunkFirstLine(t *testing.T) {
 	frame := Render(m.State)
 	if !strings.Contains(frame, "source-10") {
 		t.Fatalf("hunk first line not visible in full file:\n%s", frame)
+	}
+}
+
+func layoutFixture(t *testing.T) (*fakeService, *Model) {
+	t.Helper()
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{
+			Header: "@@ -1,4 +1,5 @@", OldStart: 1, NewStart: 1, Fingerprint: "a", Lines: []wire.DiffLine{
+				{Kind: "context", OldLine: 1, NewLine: 1, Text: "shared context"},
+				{Kind: "del", OldLine: 2, Text: "old only"},
+				{Kind: "add", NewLine: 2, Text: "new only"},
+				{Kind: "add", NewLine: 3, Text: "new second"},
+				{Kind: "context", OldLine: 3, NewLine: 4, Text: "trailing context"},
+			},
+		}}}},
+	}
+	lines := make([]wire.FileLine, 0, 10)
+	for i := 1; i <= 10; i++ {
+		lines = append(lines, wire.FileLine{N: i, Text: fmt.Sprintf("line-%d", i)})
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{"a.txt": {Path: "a.txt", Lines: lines}}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.State.Width, m.State.Height = 200, 40
+	return svc, m
+}
+
+func TestLayoutCyclesUnifiedSplitAutoAndIsShown(t *testing.T) {
+	_, m := layoutFixture(t)
+	if effectiveLayout(m.State) != "unified" {
+		t.Fatal("default layout is not unified")
+	}
+	m.Update(KeyMsg{Key: "v"})
+	if m.State.Layout != "split" || effectiveLayout(m.State) != "split" {
+		t.Fatalf("first v: %q", m.State.Layout)
+	}
+	if !strings.Contains(Render(m.State), "layout: split") {
+		t.Fatal("split not shown in the keybind bar")
+	}
+	m.Update(KeyMsg{Key: "v"})
+	if m.State.Layout != "auto" || effectiveLayout(m.State) != "split" {
+		t.Fatalf("auto at 200 cols should choose split: %q/%q", m.State.Layout, effectiveLayout(m.State))
+	}
+	if !strings.Contains(Render(m.State), "auto (split)") {
+		t.Fatal("auto layout choice missing from the keybind bar")
+	}
+	m.State.Width = 100
+	if effectiveLayout(m.State) != "unified" {
+		t.Fatal("auto did not re-evaluate to unified at 100 cols")
+	}
+	m.Update(KeyMsg{Key: "v"})
+	if m.State.Layout != "unified" {
+		t.Fatalf("third v: %q", m.State.Layout)
+	}
+}
+
+func TestSplitRendersOldAndNewColumnsWithSeparator(t *testing.T) {
+	_, m := layoutFixture(t)
+	m.State.Layout = "split"
+	d, _ := findDiff(m.State.View, "a.txt")
+	rows := splitLines(m.State, d, theme{}, 100)
+	var paired, second bool
+	for _, r := range rows {
+		if strings.Contains(r.text, "old only") && strings.Contains(r.text, "new only") && strings.Contains(r.text, "│") {
+			paired = true
+		}
+		if strings.Contains(r.text, "new second") && strings.Contains(r.text, "│") {
+			second = true
+		}
+	}
+	if !paired || !second {
+		t.Fatalf("split did not align old/new sides with a separator:\n%+v", rows)
+	}
+	frame := Render(m.State)
+	if !strings.Contains(frame, "│") {
+		t.Fatal("split separator missing from the frame")
+	}
+}
+
+func TestSplitRowMappingMarksTheCorrectSourceLine(t *testing.T) {
+	_, m := layoutFixture(t)
+	m.State.Layout = "split"
+	m.State.LineCursor = 2 // new line 3
+	d, _ := findDiff(m.State.View, "a.txt")
+	rows := splitLines(m.State, d, theme{}, 100)
+	found := false
+	for _, r := range rows {
+		if r.current {
+			if !strings.Contains(r.text, "new second") {
+				t.Fatalf("wrong split row marked current: %q", r.text)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("current split row not marked")
+	}
+	m.State.LineCursor = 1 // old line 2 deletion
+	rows = splitLines(m.State, d, theme{}, 100)
+	found = false
+	for _, r := range rows {
+		if r.current && strings.Contains(r.text, "old only") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("old-side split row not marked for a deletion")
+	}
+}
+
+func TestCommentNavigationInSplitLandsOnTheRightLine(t *testing.T) {
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{
+			{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "a", Lines: []wire.DiffLine{{Kind: "context", OldLine: 1, NewLine: 1, Text: "alpha line"}}}}},
+			{Path: "b.txt", Status: "modified", Hunks: []wire.Hunk{
+				{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "b1", Lines: []wire.DiffLine{{Kind: "context", OldLine: 1, NewLine: 1, Text: "beta line"}}},
+				{Header: "@@ -8 +8 @@", NewStart: 8, Fingerprint: "b2", Lines: []wire.DiffLine{{Kind: "context", OldLine: 8, NewLine: 8, Text: "target split line"}}},
+			}},
+		},
+		Comments: []wire.Comment{
+			{ID: "1", Path: "a.txt", Scope: wire.ScopeLine, StartLine: 1, EndLine: 1, Body: "alpha", State: wire.StatePending},
+			{ID: "2", Path: "b.txt", Scope: wire.ScopeLine, StartLine: 8, EndLine: 8, Body: "target", State: wire.StatePending},
+		},
+	}
+	lines := make([]wire.FileLine, 0, 12)
+	for i := 1; i <= 12; i++ {
+		lines = append(lines, wire.FileLine{N: i, Text: fmt.Sprintf("b-%d", i)})
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{
+		"a.txt": {Path: "a.txt", Lines: []wire.FileLine{{N: 1, Text: "alpha line"}}},
+		"b.txt": {Path: "b.txt", Lines: lines},
+	}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.State.Layout = "split"
+	m.State.Width, m.State.Height = 200, 40
+	m.Update(KeyMsg{Key: "]"})
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.File.Path != "b.txt" || m.State.LineCursor != 7 {
+		t.Fatalf("comment jump in split: file=%q line=%d", m.State.File.Path, m.State.LineCursor)
+	}
+	frame := stripANSIForLog(Render(m.State))
+	found := false
+	for _, line := range strings.Split(frame, "\n") {
+		if strings.Contains(line, "target split line") && strings.Contains(line, "▸") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("split did not mark the comment's source line:\n%s", frame)
+	}
+}
+
+func TestLayoutSurvivesScopeSwitchWithinTheRun(t *testing.T) {
+	_, m := scopeFixture(t)
+	m.Update(KeyMsg{Key: "v"})
+	if m.State.Layout != "split" {
+		t.Fatal("layout not set")
+	}
+	m.Update(KeyMsg{Key: "3"})
+	if m.State.Scope != "workspace" || m.State.Layout != "split" || effectiveLayout(m.State) != "split" {
+		t.Fatalf("layout did not survive scope switch: scope=%q layout=%q", m.State.Scope, m.State.Layout)
 	}
 }

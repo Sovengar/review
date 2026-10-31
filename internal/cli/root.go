@@ -650,6 +650,7 @@ Cockpit keys:
   [ / ]          previous/next comment
   enter          open the selected file (selection loads automatically)
   p              toggle the current file between diff and full-file view
+  v              cycle the layout unified -> split -> auto
   c              comment on the line, or on the hunk header under the cursor
   C              comment on the whole file
   e/E/Q          toggle the files/content/queue panes

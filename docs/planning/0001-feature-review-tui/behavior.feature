@@ -96,6 +96,16 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Switch between unified, split and auto layouts
+    Given the cockpit is showing a diff
+    When the reviewer presses v
+    Then the layout cycles unified, split and auto
+    And split shows old and new columns with a centre separator and separate line-number columns
+    And auto uses split only when the total width is at least 160 columns
+    And auto re-evaluates when the terminal is resized
+    And the chosen layout is shown in the keybind bar and survives scope switches
+    And hunk navigation, cursor, comments and comment placement map to the correct source line in every layout
+
   Scenario: Toggle a file between diff and full-file presentation
     Given a changed file is open in the content pane
     When the reviewer presses p

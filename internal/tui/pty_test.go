@@ -789,3 +789,55 @@ func TestPTYSearchCrossesAFileBoundary(t *testing.T) {
 	p.write("q")
 	p.waitExit(5 * time.Second)
 }
+
+func TestPTYLayoutsSplitAndAuto(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+
+	t.Run("split at 200x40", func(t *testing.T) {
+		handoff := filepath.Join(t.TempDir(), "handoff.json")
+		p := startPTY(t, dir, 200, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptysplit", "--handoff", handoff)
+		p.waitFor(func(s string) bool {
+			f := latestFrame(s)
+			return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 40
+		}, 5*time.Second)
+		p.write("v")
+		frame := p.waitFor(func(s string) bool {
+			f := stripANSIForLog(latestFrame(s))
+			return strings.Contains(f, "layout: split") && strings.Contains(f, "old text") && strings.Contains(f, "new text")
+		}, 3*time.Second)
+		plain := stripANSIForLog(latestFrame(frame))
+		found := false
+		for _, line := range strings.Split(plain, "\n") {
+			if strings.Contains(line, "old text") && strings.Contains(line, "new text") && strings.Contains(line, "│") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("split did not render two number columns with a separator:\n%s", plain)
+		}
+		p.write("q")
+		p.waitExit(5 * time.Second)
+	})
+
+	t.Run("auto at 100x40 chooses unified", func(t *testing.T) {
+		handoff := filepath.Join(t.TempDir(), "handoff.json")
+		p := startPTY(t, dir, 100, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptyauto", "--handoff", handoff)
+		p.waitFor(func(s string) bool {
+			f := latestFrame(s)
+			return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 40
+		}, 5*time.Second)
+		p.write("vv")
+		frame := p.waitFor(func(s string) bool {
+			return strings.Contains(stripANSIForLog(latestFrame(s)), "auto (unified)")
+		}, 3*time.Second)
+		plain := stripANSIForLog(latestFrame(frame))
+		for _, line := range strings.Split(plain, "\n") {
+			if strings.Contains(line, "old text") && strings.Contains(line, "new text") {
+				t.Fatalf("auto at 100 cols rendered split instead of unified:\n%s", plain)
+			}
+		}
+		p.write("q")
+		p.waitExit(5 * time.Second)
+	})
+}

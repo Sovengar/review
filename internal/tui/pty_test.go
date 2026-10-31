@@ -854,15 +854,15 @@ func TestPTYWatchReloadsWorkspaceAfterTheWorktreeSettles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "docs", "readme.md"), []byte("# demo\n\nnew text\nWATCH-ME\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p.waitFor(func(s string) bool {
-		return strings.Contains(latestFrame(s), "watch: workspace reloaded")
+	frame := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "watch: workspace reloaded") && len(frameLines(f)) == 34
 	}, 10*time.Second)
-	frame := latestFrame(p.transcript())
-	plain := stripANSIForLog(frame)
+	plain := stripANSIForLog(latestFrame(frame))
 	if !strings.Contains(plain, "WATCH-ME") || !strings.Contains(plain, "diff  docs/readme.md") {
 		t.Fatalf("watch reload missing the new worktree content:\n%s", plain)
 	}
-	assertFrame(t, frame, 120, 34)
+	assertFrame(t, latestFrame(frame), 120, 34)
 	p.write("q")
 	p.waitExit(5 * time.Second)
 }

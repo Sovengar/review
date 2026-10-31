@@ -162,7 +162,8 @@ func renderTitleBar(s State, cols int, t theme) string {
 	if scope == "" {
 		scope = "TURN"
 	}
-	title := " review  " + scope
+	// Status lives here, never in the keybinds bar: the bar is keys only.
+	title := " review  [" + scope + "]"
 	if s.Session != "" && s.Session != "default" {
 		id := s.Session
 		if len([]rune(id)) > 8 {
@@ -170,8 +171,17 @@ func renderTitleBar(s State, cols int, t theme) string {
 		}
 		title += "  " + id
 	}
+	title += "  · layout: " + layoutSegment(s) + " · a notes: " + notesSegment(s)
+	if s.SearchEditing {
+		title += "  · /" + s.SearchInput + "▏"
+	} else if s.SearchActive {
+		title += "  · /" + s.SearchQuery
+	}
+	if s.Message != "" {
+		title += "  · ! " + s.Message
+	}
 	if s.InfoLine && (s.View.Refs.From != "" || s.View.Refs.To != "") {
-		title += "  " + shortRef(s.View.Refs.From) + " → " + shortRef(s.View.Refs.To)
+		title += "  · " + shortRef(s.View.Refs.From) + " → " + shortRef(s.View.Refs.To)
 	}
 	title += " "
 	return t.bold(cText).Render(fit(title, cols))
@@ -220,12 +230,16 @@ func keybindText(s State) string {
 	switch {
 	case s.Editor:
 		return "enter save · esc cancel · ctrl-j newline"
+	case s.SearchEditing:
+		return "type pattern · enter search · esc cancel"
 	case s.Focus == PaneFiles:
-		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · a notes: " + notesSegment(s) + " · j/k move · {/} file · enter open · e hide · E content · Q queue · i info · / n/N search · v layout · tab focus · s send · q quit"
+		return "j/k move · enter open · {/} file · e hide · E content · Q queue · i info · / n/N search · v layout · tab focus · s send · q quit · a notes · 1/2/3 scope"
 	case s.Focus == PaneQueue:
-		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · a notes: " + notesSegment(s) + " · j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · v layout · tab focus · s send · q quit"
+		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · v layout · tab focus · s send · q quit · a notes · 1/2/3 scope"
 	default:
-		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · a notes: " + notesSegment(s) + " · j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · p presentation · O editor · e/E/Q panes · i info · / n/N search · v layout · tab focus · s send · q quit"
+		// Primary content keys stay at the head so narrow terminals drop the
+		// tail, never the keys the user reaches for most.
+		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · c comment · C file · [/] note · p view · O edit · x delete · {/} file · g/G ends · e/E/Q panes · i info · / n/N find · v layout · tab focus · s send · q quit · a notes · 1/2/3 scope"
 	}
 }
 
@@ -244,14 +258,6 @@ func keybindTitle(s State) string {
 
 func renderKeybindsBar(s State, cols, h int, t theme) []string {
 	text := keybindText(s)
-	if s.SearchEditing {
-		text = " /" + s.SearchInput + "▏  · enter search · esc cancel"
-	} else if s.SearchActive {
-		text = " /" + s.SearchQuery + "  · n/N next/previous · esc clear  ·  " + text
-	}
-	if s.Message != "" {
-		text = "! " + s.Message + "  ·  " + text
-	}
 	if h < 3 || cols < 10 {
 		return []string{fit(" "+text+" ", cols)}
 	}

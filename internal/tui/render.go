@@ -203,7 +203,7 @@ func renderFilesPane(s State, w, h int, t theme) []string {
 	}
 	rows, selected := treeDisplay(s)
 	content := make([]string, 0, innerH)
-	content = append(content, t.bold(cFile).Render(fmt.Sprintf("files (%d)", len(s.Tree.Entries))))
+	content = append(content, t.bold(cFile).Render(fmt.Sprintf("files (%d)", len(s.View.Files))))
 	visible := innerH - 1
 	if visible < 0 {
 		visible = 0
@@ -219,7 +219,7 @@ func renderFilesPane(s State, w, h int, t theme) []string {
 		scroll = max
 	}
 	if len(rows) == 0 {
-		content = append(content, t.fg(cDim).Render("(no files)"))
+		content = append(content, t.fg(cDim).Render("(no changes)"))
 	}
 	for i := scroll; i < len(rows) && len(content) < innerH; i++ {
 		r := rows[i]
@@ -299,6 +299,10 @@ func renderContentPane(s State, w, h int, t theme) []string {
 		lines = diffLines(s, diff, t)
 	} else {
 		lines = fileLines(s, t)
+	}
+	if isDiff && diff.Status == "deleted" {
+		title = "deleted  " + s.File.Path
+		lines = append([]contentLine{{text: t.fg(cDel).Render("deleted in this change — showing the old side"), bg: "52"}}, lines...)
 	}
 	bodyH := innerH - 1
 	if bodyH < 0 {

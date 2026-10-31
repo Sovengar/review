@@ -210,11 +210,17 @@ func (m *Model) selectedPath() string {
 }
 
 func (m *Model) openPath(path string) error {
-	file, err := m.Service.OpenFile(m.State.View.Refs.To, path, wire.SideNew)
+	ref, side := m.State.View.Refs.To, wire.SideNew
+	if d, ok := findDiff(m.State.View, path); ok && d.Status == "deleted" {
+		// Deleted paths have no new side; open the old side at the base ref.
+		ref, side = m.State.View.Refs.From, wire.SideOld
+	}
+	file, err := m.Service.OpenFile(ref, path, side)
 	if err != nil {
 		return err
 	}
 	m.State.File = file
+	m.State.File.Side = side
 	m.State.LineCursor = 0
 	if file.Binary {
 		m.State.Message = "binary file: listed but not commentable"

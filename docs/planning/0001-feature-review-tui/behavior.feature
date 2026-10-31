@@ -49,14 +49,48 @@ Feature: Review agent-authored changes from inside Pi
     Then the comment is stored anchored to that path, side, line range and snapshot
     And the comment starts in state pending
 
-  Scenario: Comment on a line outside any diff
+  Scenario: Comment on a file, a hunk or a line
     Given the turn diff is displayed
-    When the reviewer navigates the file tree at the current ref
-    And opens a file that has no changes in the diff
-    Then the file content is read at that ref
-    And the reviewer can comment on any line of it
-    And the comment is anchored to that path, side new and the line number at that ref
-    And the comment appears in the same queue as diff comments
+    When the reviewer comments with c on a content line
+    Then a line-scope comment is stored anchored to that line
+    When the reviewer comments with c on a hunk header
+    Then a hunk-scope comment is stored anchored to the hunk fingerprint
+    When the reviewer comments with C
+    Then a file-scope comment is stored anchored to the path at the current ref
+    And the wire comment record carries a scope of line, hunk or file
+    And records without the scope field read as line
+    And the bundle groups and labels comments by file, then hunk, then line
+
+  Scenario: Navigate hunk by hunk
+    Given the diff is displayed with several hunks across files
+    When the reviewer presses n or p
+    Then the cursor moves to the next or previous hunk, wrapping across files
+    And J and K move to the next and previous changed file
+    And g and G move to the first and last line of the content
+    And n and p insert characters while the comment editor is open
+
+  Scenario: Open the cockpit with no arguments
+    Given the reviewer runs review with no arguments
+    Then the cockpit opens in turn scope
+    And it falls back to workspace when there are no snapshots
+    And turn scope with no snapshots explains how to create one
+
+  Scenario: Send without Pi prints the bundle
+    Given the cockpit was opened without a handoff file
+    When the reviewer presses s
+    Then the terminal is restored
+    And the bundle markdown is written to stdout exactly once
+    And nothing else is written to stdout
+    And the process exits 0
+
+  Scenario: Open the editor at the current file for more context
+    Given the cockpit is showing a changed file at a line
+    When the reviewer presses e
+    Then the cockpit stops its renderer and runs the editor with stdio inherited
+    And the editor opens at the current file and line
+    And comments created in the editor are not picked up yet
+    And on return the cockpit shows the same file, line and comment state
+    And the terminal is restored on every exit path
 
   Scenario: A binary or oversized file is listed but not commentable
     Given the tree at the current ref contains a binary file and a file above the size cap
@@ -64,6 +98,22 @@ Feature: Review agent-authored changes from inside Pi
     Then the file is listed in the tree with its kind
     And the cockpit shows a clear message instead of its content
     And the reviewer cannot create a line comment on it
+
+  Scenario: List only changed files
+    Given a review scope resolved to two immutable refs
+    When the cockpit lists files
+    Then it shows only paths changed between those refs
+    And directory rows appear only for directories containing a changed file
+    And each file shows its status, additions and deletions, and binary/too-large markers
+    And a deleted file is listed and opens with its old-side content
+    And when nothing changed the pane says so explicitly
+
+  Scenario: Selection loads the file automatically
+    Given the files pane has a selection
+    When the reviewer moves the selection
+    Then the content pane loads that file without pressing enter
+    And the load is debounced and cached per path, ref and side
+    And a load error renders inside the content pane
 
   Scenario: A comment survives the agent editing the same region
     Given a pending comment anchored to a hunk or to a plain line

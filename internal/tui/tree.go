@@ -85,8 +85,25 @@ func flattenTree(root *treeNode) []treeRow {
 	return rows
 }
 
+// changedTreeEntries narrows the tree to files that actually changed in the
+// view. Directories survive only when a changed file lives under them.
+func changedTreeEntries(files []wire.FileDiff) []wire.TreeEntry {
+	entries := make([]wire.TreeEntry, 0, len(files))
+	for _, f := range files {
+		kind := "file"
+		if f.TooLarge {
+			kind = "tooLarge"
+		} else if f.Binary {
+			kind = "binary"
+		}
+		entries = append(entries, wire.TreeEntry{Path: f.Path, Kind: kind})
+	}
+	return entries
+}
+
 func treeDisplay(s State) ([]treeRow, int) {
-	rows := flattenTree(buildTree(s.Tree.Entries))
+	entries := changedTreeEntries(s.View.Files)
+	rows := flattenTree(buildTree(entries))
 	selected := -1
 	for i, r := range rows {
 		if !r.dir && r.entryIndex == s.FileCursor {

@@ -141,9 +141,9 @@ func TestRenderSmallEmptyBinaryAndOversizedFrames(t *testing.T) {
 func TestRenderScrollsFilesContentQueueAndDiffWithoutHunks(t *testing.T) {
 	s := richState()
 	s.Color = false
-	s.Tree.Entries = nil
+	s.View.Files = s.View.Files[:5]
 	for i := 0; i < 80; i++ {
-		s.Tree.Entries = append(s.Tree.Entries, wire.TreeEntry{Path: "many/file-" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + ".txt", Kind: "file"})
+		s.View.Files = append(s.View.Files, wire.FileDiff{Path: "many/file-" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + ".txt", Status: "modified"})
 	}
 	s.FileCursor = 70
 	s.QueueCursor = 3
@@ -152,7 +152,7 @@ func TestRenderScrollsFilesContentQueueAndDiffWithoutHunks(t *testing.T) {
 	s.File.Lines = append(s.File.Lines, wire.FileLine{N: 4, Text: "four"}, wire.FileLine{N: 5, Text: "five"})
 	frame := Render(s)
 	checkFrame(t, frame, 120, 40)
-	if !strings.Contains(frame, "many/") || !strings.Contains(frame, "file  src/main.go") {
+	if !strings.Contains(frame, "file-") || !strings.Contains(frame, "file  src/main.go") {
 		t.Fatalf("scrolled tree or file content missing:\n%s", frame)
 	}
 
@@ -179,7 +179,11 @@ func TestTreeOrderingSelectionAndKeyHelpers(t *testing.T) {
 	if !rows[0].dir || rows[0].label != "a/" || !rows[1].dir || rows[1].label != "b/" {
 		t.Fatalf("unexpected tree order: %+v", rows)
 	}
-	s := State{Tree: wire.Tree{Entries: entries}, FileCursor: 1}
+	files := make([]wire.FileDiff, 0, len(entries))
+	for _, e := range entries {
+		files = append(files, wire.FileDiff{Path: e.Path, Status: "modified"})
+	}
+	s := State{Tree: wire.Tree{Entries: entries}, View: wire.View{Files: files}, FileCursor: 1}
 	_, selected := treeDisplay(s)
 	if selected < 0 {
 		t.Fatal("selected file row not found")

@@ -177,7 +177,7 @@ per-comment resolution automation; retention policy beyond `review clean`; Windo
 
 ## Progress
 
-Phase: complete
+Phase: execution
 | Scenario (behavior.feature) | Status | Commit |
 | --- | --- | --- |
 | Capture a snapshot at a turn boundary | ✅ | 618e214 |
@@ -187,8 +187,14 @@ Phase: complete
 | Review the workspace at an immutable snapshot | ✅ | fd5271d |
 | The worktree moves while a workspace review is open | ✅ | fd5271d |
 | Comment on a hunk | ✅ | d33c3fb |
-| Comment on a line outside any diff | ✅ | d33c3fb |
+| Comment on a file, a hunk or a line | ⬜ | - |
+| Navigate hunk by hunk | ⬜ | - |
+| Open the cockpit with no arguments | ⬜ | - |
+| Send without Pi prints the bundle | ⬜ | - |
+| Open the editor at the current file for more context | ⬜ | - |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
+| List only changed files | ✅ | - |
+| Selection loads the file automatically | ⬜ | - |
 | A comment survives the agent editing the same region | ✅ | d33c3fb |
 | A comment that cannot be placed becomes stale | ✅ | d33c3fb |
 | Send the review to Pi | ✅ | 813d5e0 |

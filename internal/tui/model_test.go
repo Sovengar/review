@@ -14,12 +14,24 @@ type fakeService struct {
 	files   map[string]wire.File
 	added   []review.CommentInput
 	deleted []string
+	calls   []fileCall
+}
+
+type fileCall struct {
+	ref, path, side string
 }
 
 func (f *fakeService) OpenScope(scope string) (wire.View, error) { return f.view, nil }
 func (f *fakeService) ListTree(ref string) (wire.Tree, error)    { return f.tree, nil }
 func (f *fakeService) OpenFile(ref, path, side string) (wire.File, error) {
-	return f.files[path], nil
+	f.calls = append(f.calls, fileCall{ref: ref, path: path, side: side})
+	fc := f.files[path]
+	if fc.Path == "" {
+		fc.Path = path
+	}
+	fc.Ref = ref
+	fc.Side = side
+	return fc, nil
 }
 func (f *fakeService) AddComment(in review.CommentInput) (wire.Comment, error) {
 	f.added = append(f.added, in)

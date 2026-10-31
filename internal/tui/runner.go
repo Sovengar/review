@@ -12,6 +12,10 @@ import (
 // Run starts the cockpit in raw mode, feeding one key at a time to the pure
 // Model. The handoff is written by finish, which is the last action before
 // returning.
+func printInputClosed() {
+	fmt.Fprintln(os.Stderr, "review: input closed; no handoff written (cancel)")
+}
+
 func Run(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error) error {
 	m, err := NewModel(svc, session, scope, handoffPath, delivery)
 	if err != nil {
@@ -40,7 +44,7 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 		b, err := r.ReadByte()
 		if err != nil {
 			if err == io.EOF {
-				fmt.Fprintln(os.Stderr, "review: input closed; no handoff written (cancel)")
+				printInputClosed()
 				return nil
 			}
 			return err
@@ -103,6 +107,6 @@ func runLineMode(m *Model, in io.Reader, out io.Writer) error {
 	if err := sc.Err(); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "review: input closed; no handoff written (cancel)")
+	printInputClosed()
 	return nil
 }

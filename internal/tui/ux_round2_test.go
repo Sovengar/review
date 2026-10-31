@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -71,5 +72,54 @@ func TestDeletedFileOpensOldSideWithDeletedBody(t *testing.T) {
 	frame := Render(m.State)
 	if !strings.Contains(frame, "deleted") || !strings.Contains(frame, "old one") || !strings.Contains(frame, "old side") {
 		t.Fatalf("deleted body missing:\n%s", frame)
+	}
+}
+
+func TestSelectionLoadsWithoutEnterAndDebounces(t *testing.T) {
+	svc, m := fixture(t)
+	initial := len(svc.calls)
+	if initial != 1 || m.State.File.Path != "a.txt" {
+		t.Fatalf("initial load: calls=%d file=%q", initial, m.State.File.Path)
+	}
+	for i := 0; i < 5; i++ {
+		m.Update(KeyMsg{Key: "j"})
+	}
+	if len(svc.calls) != initial {
+		t.Fatalf("rapid scrolling issued %d loads for 5 keystrokes", len(svc.calls)-initial)
+	}
+	if !m.SelectionPending() {
+		t.Fatal("selection should be pending until the debounce fires")
+	}
+	m.LoadSelection()
+	if len(svc.calls) != initial+1 {
+		t.Fatalf("debounced load issued %d requests, want 1", len(svc.calls)-initial)
+	}
+	if m.State.File.Path != m.selectedPath() {
+		t.Fatalf("content file=%q selection=%q", m.State.File.Path, m.selectedPath())
+	}
+	// Moving back to an already loaded file must be served from the cache.
+	before := len(svc.calls)
+	m.Update(KeyMsg{Key: "j"})
+	m.Update(KeyMsg{Key: "j"})
+	m.Update(KeyMsg{Key: "k"})
+	m.Update(KeyMsg{Key: "k"})
+	m.LoadSelection()
+	if len(svc.calls) != before {
+		t.Fatalf("cached file issued another request: %d -> %d", before, len(svc.calls))
+	}
+	if m.State.File.Path != m.selectedPath() {
+		t.Fatalf("cached content file=%q selection=%q", m.State.File.Path, m.selectedPath())
+	}
+}
+
+func TestSelectionLoadErrorRendersInsideContentPane(t *testing.T) {
+	base, m := fixture(t)
+	es := &errService{fakeService: base, fileErr: errors.New("boom")}
+	m.Service = es
+	m.Update(KeyMsg{Key: "j"})
+	m.LoadSelection()
+	frame := Render(m.State)
+	if !strings.Contains(frame, "could not load") || !strings.Contains(frame, "boom") {
+		t.Fatalf("load error not rendered in content pane:\n%s", frame)
 	}
 }

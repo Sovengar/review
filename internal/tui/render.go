@@ -275,6 +275,12 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if innerH < 1 {
 		innerH = 1
 	}
+	if s.LoadError != "" {
+		return paneBox([]string{
+			t.bold(cFile).Render("file  " + s.File.Path),
+			t.fg(cDel).Render("could not load: " + s.LoadError),
+		}, w, h, s.Focus == PaneContent, t)
+	}
 	if s.File.Path == "" {
 		return paneBox([]string{t.bold(cFile).Render("file"), t.fg(cDim).Render("select a file")}, w, h, s.Focus == PaneContent, t)
 	}

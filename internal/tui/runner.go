@@ -108,16 +108,19 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 	events := make(chan inputEvent, 64)
 	go readInput(bufio.NewReader(os.Stdin), events)
 
+	var escPending, escSeq bool
+	var escTimer, loadTimer <-chan time.Time
 	finishKey := func(key string) bool {
 		if m.Update(KeyMsg{Key: key}) {
 			return true
+		}
+		if m.SelectionPending() {
+			loadTimer = time.After(60 * time.Millisecond)
 		}
 		draw()
 		return false
 	}
 
-	var escPending, escSeq bool
-	var escTimer <-chan time.Time
 	for {
 		select {
 		case sig := <-sigCh:
@@ -127,6 +130,10 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 			}
 			cleanup()
 			return fmt.Errorf("review: interrupted by %s", sig)
+		case <-loadTimer:
+			loadTimer = nil
+			m.LoadSelection()
+			draw()
 		case <-escTimer:
 			escPending, escSeq, escTimer = false, false, nil
 			if finishKey("esc") {

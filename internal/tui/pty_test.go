@@ -395,3 +395,23 @@ func stripANSIForLog(s string) string {
 	}
 	return b.String()
 }
+
+func TestPTYSelectionLoadsWithoutEnter(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty2", "--handoff", handoff)
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "docs/readme.md") && strings.Contains(f, "files")
+	}, 5*time.Second)
+	// One selection move must load the new file without pressing enter.
+	p.write("j")
+	updated := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "src/main.go") && strings.Contains(f, "diff  src/main.go") && len(frameLines(f)) == 30
+	}, 3*time.Second)
+	assertFrame(t, latestFrame(updated), 100, 30)
+	p.write("q")
+	p.waitExit(5 * time.Second)
+}

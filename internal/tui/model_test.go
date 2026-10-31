@@ -43,7 +43,11 @@ func (f *fakeService) MarkSent(ids []string) error   { return nil }
 func fixture(t *testing.T) (*fakeService, *Model) {
 	view := wire.View{
 		Scope: "turn", Refs: wire.Refs{From: "fromref", To: "toref"},
-		Files:    []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", Lines: []wire.DiffLine{{Kind: "add", Text: "new"}}}}}},
+		Files: []wire.FileDiff{
+			{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", Lines: []wire.DiffLine{{Kind: "add", Text: "new"}}}}},
+			{Path: "bin.dat", Status: "modified", Binary: true},
+			{Path: "big.txt", Status: "modified", TooLarge: true},
+		},
 		Comments: []wire.Comment{{ID: "c1", Path: "a.txt", StartLine: 1, EndLine: 1, Body: "queued note", State: wire.StatePending}},
 	}
 	svc := &fakeService{
@@ -74,7 +78,7 @@ func TestRenderIsPureProjectionWithAlwaysVisibleQueue(t *testing.T) {
 
 func TestBinaryAndOversizedFilesShowMessageAndCannotComment(t *testing.T) {
 	svc, m := fixture(t)
-	m.State.FileCursor = 1
+	m.State.FileCursor = 2
 	m.Update(KeyMsg{Key: "enter"})
 	if !strings.Contains(Render(m.State), "binary file") {
 		t.Fatal("binary message missing")
@@ -82,7 +86,7 @@ func TestBinaryAndOversizedFilesShowMessageAndCannotComment(t *testing.T) {
 	if err := m.beginComment(); err == nil {
 		t.Fatal("binary comment allowed")
 	}
-	m.State.FileCursor = 2
+	m.State.FileCursor = 1
 	m.Update(KeyMsg{Key: "enter"})
 	if !strings.Contains(Render(m.State), "1 MiB") {
 		t.Fatal("oversize message missing")

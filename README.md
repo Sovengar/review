@@ -131,3 +131,21 @@ scripts/smoke.sh
 It builds a temporary binary, creates a temporary git repository, captures
 snapshots, opens `turn`, comments, builds a bundle, cleans refs, and verifies no
 user ref moved.
+
+## Toolchain
+
+Always run tests with the mise-managed Go:
+
+```sh
+mise exec go -- go test ./...
+```
+
+`/usr/bin/go` is 1.27.1-X while the mise GOROOT is 1.27.3; a fresh shell without
+mise fails to compile. Never invoke the system `go` directly.
+
+## Cockpit raw mode
+
+The cockpit uses Go's stdlib terminal ioctls (`golang.org/x/sys/unix`) for raw
+mode instead of bubbletea because bubbletea's transitive modules are absent from
+the offline module cache (`GOPROXY=off`). The pure `Model` is table-testable
+without a PTY; `runLineMode` is the fallback when `IoctlGetTermios` fails.

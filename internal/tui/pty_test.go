@@ -344,6 +344,9 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 	if _, err := os.Stat(handoff); err != nil {
 		t.Fatalf("handoff not written: %v", err)
 	}
+	if strings.Contains(out, "# Review bundle:") {
+		t.Fatalf("handoff mode also printed the bundle to stdout")
+	}
 
 	// 120x40 frame for the report, ANSI stripped below in the test log only.
 	t.Logf("captured 120x40 frame:\n%s", stripANSIForLog(strings.Join(frameLines(frame), "\n")))
@@ -603,4 +606,56 @@ func TestPTYNoArgsOpensTurnScopeAndFallsBackToWorkspace(t *testing.T) {
 		p.write("q")
 		p.waitExit(5 * time.Second)
 	})
+}
+
+func TestPTYSendWithoutHandoffPrintsBundleToStdout(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	snap := exec.Command(bin, "snapshot", "--session", "pty8")
+	snap.Dir = dir
+	snap.Env = append(os.Environ(), "GOPROXY=off")
+	if out, err := snap.CombinedOutput(); err != nil {
+		t.Fatalf("snapshot: %v\n%s", err, out)
+	}
+
+	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "turn", "--session", "pty8")
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "scope=turn") && len(frameLines(f)) == 30
+	}, 5*time.Second)
+	p.write("s")
+	p.waitExit(5 * time.Second)
+	out := p.transcript()
+	if !strings.Contains(out, "\x1b[?1049l") {
+		t.Fatal("alternate screen was not left")
+	}
+	if !strings.Contains(out, "\x1b[?25h") {
+		t.Fatalf("cursor was not restored before printing:\n%s", tail(out, 500))
+	}
+	idx := strings.LastIndex(out, "\x1b[?1049l")
+	if idx < 0 {
+		t.Fatal("no alt-screen exit")
+	}
+	stdoutTail := out[idx+len("\x1b[?1049l"):]
+	if strings.Count(stdoutTail, "# Review bundle: turn") != 1 {
+		t.Fatalf("markdown not printed exactly once:\n%s", stdoutTail)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(stdoutTail), "# Review bundle: turn") {
+		t.Fatalf("stdout after restore contains more than the markdown:\n%q", stdoutTail)
+	}
+	if strings.Contains(stdoutTail, `"type": "handoff"`) || strings.Contains(stdoutTail, `"bundleId"`) {
+		t.Fatalf("handoff JSON leaked to stdout:\n%s", stdoutTail)
+	}
+
+	// Cancelling prints nothing.
+	p2 := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "turn", "--session", "pty8")
+	p2.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "scope=turn") && len(frameLines(f)) == 30
+	}, 5*time.Second)
+	p2.write("q")
+	p2.waitExit(5 * time.Second)
+	if strings.Contains(p2.transcript(), "# Review bundle: turn") {
+		t.Fatal("cancel printed the bundle")
+	}
 }

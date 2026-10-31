@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestKeybindBarKeepsPrimaryContentKeysVisibleAt120And200(t *testing.T) {
+func TestKeybindBarKeepsPrimaryContentKeysVisibleAt100AndUp(t *testing.T) {
 	_, m := fixture(t)
 	m.State.Focus = PaneContent
 	for _, cols := range []int{100, 120, 200} {
@@ -13,15 +13,10 @@ func TestKeybindBarKeepsPrimaryContentKeysVisibleAt120And200(t *testing.T) {
 		frame := Render(m.State)
 		checkFrame(t, frame, cols, 40)
 		lines := strings.Split(frame, "\n")
-		bar := stripANSIForLog(strings.Join(lines[len(lines)-3:], "\n"))
-		truncated := strings.Index(bar, "…")
-		for _, want := range []string{"J/K", " c ", " C ", "[", "]", " p ", " O ", " x "} {
-			pos := strings.Index(bar, want)
-			if pos < 0 {
+		bar := stripANSIForLog(strings.Join(footerLines(lines), "\n"))
+		for _, want := range []string{"J/K", "c cmt", "C file", "[/] note", "p view", "O edit", "x del"} {
+			if !strings.Contains(bar, want) {
 				t.Fatalf("%d cols: keybinds bar missing %q:\n%s", cols, want, bar)
-			}
-			if truncated >= 0 && pos > truncated {
-				t.Fatalf("%d cols: %q rendered after the truncation point:\n%s", cols, want, bar)
 			}
 		}
 		if cols >= 120 && !strings.Contains(bar, "J/K ctrl-↑ ctrl-↓ hunk") {

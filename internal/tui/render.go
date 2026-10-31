@@ -44,7 +44,7 @@ func Render(s State) string {
 			editorH = 4
 		}
 	}
-	footerH := 3
+	footerH := keybindBarHeight(s, cols)
 	if rows < 12 {
 		footerH = 1
 	}
@@ -226,66 +226,122 @@ func notesSegment(s State) string {
 	return "hidden"
 }
 
-func keybindContextText(s State) string {
+type keybind struct {
+	key  string
+	desc string
+}
+
+func keybindContextEntries(s State) []keybind {
 	switch {
 	case s.Editor:
-		return "enter save · esc cancel · ctrl-j newline"
+		return []keybind{{"enter", "save"}, {"esc", "cancel"}, {"ctrl-j", "newline"}}
 	case s.SearchEditing:
-		return "type pattern · enter search · esc cancel"
+		return []keybind{{"type", "pattern"}, {"enter", "search"}, {"esc", "cancel"}}
 	case s.Focus == PaneFiles:
-		return "j/k move · enter open · {/} file · e hide · E content · Q queue · i info · / n/N search · v layout · tab focus · a notes · 1/2/3 scope"
+		return []keybind{
+			{"j/k", "move"}, {"enter", "open"}, {"{/}", "file"}, {"e", "hide"},
+			{"E", "content"}, {"Q", "queue"}, {"i", "info"}, {"/ n/N", "search"},
+			{"v", "layout"}, {"tab", "focus"}, {"a", "notes"}, {"1/2/3", "scope"},
+		}
 	case s.Focus == PaneQueue:
-		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · v layout · tab focus · a notes · 1/2/3 scope"
+		return []keybind{
+			{"j/k", "move"}, {"enter", "jump"}, {"x", "delete"}, {"Q", "hide"},
+			{"e", "files"}, {"E", "content"}, {"i", "info"}, {"/ n/N", "search"},
+			{"v", "layout"}, {"tab", "focus"}, {"a", "notes"}, {"1/2/3", "scope"},
+		}
 	default:
-		// Primary content keys stay at the head so narrow terminals drop the
-		// tail, never the keys the user reaches for most.
-		return "j/k · J/K ctrl-↑ ctrl-↓ hunk · c cmt · C file · [/] note · p view · O edit · x del · {/} file · g/G ends · e/E/Q panes · i info · / n/N find · v layout · tab focus · a notes · 1/2/3 scope"
+		return []keybind{
+			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "cmt"}, {"C", "file"},
+			{"[/]", "note"}, {"p", "view"}, {"O", "edit"}, {"x", "del"},
+			{"{/}", "file"}, {"g/G", "ends"}, {"e/E/Q", "panes"}, {"i", "info"},
+			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "focus"}, {"a", "notes"},
+			{"1/2/3", "scope"},
+		}
 	}
 }
 
-// keybindGlobalText is the right zone: actions that are always available while
-// the cockpit is in its normal key-driven mode. The editor and search input
-// consume every printable key, so sending and quitting are not actions there.
-func keybindGlobalText(s State) string {
+// keybindGlobalEntries are the actions that stay available while the cockpit
+// is in its normal key-driven mode. The editor and search input consume every
+// printable key, so sending and quitting are not actions there.
+func keybindGlobalEntries(s State) []keybind {
 	if s.Editor || s.SearchEditing {
-		return ""
+		return nil
 	}
-	return "s send · q quit"
+	return []keybind{{"s", "send"}, {"q", "quit"}}
 }
 
-// keybindText is the full key list, contextual keys first and globals last.
-// The renderer lays the two zones out separately so the globals stay pinned to
-// the right edge instead of being the part that truncation eats.
+func keybindEntries(s State) []keybind {
+	out := keybindContextEntries(s)
+	return append(out, keybindGlobalEntries(s)...)
+}
+
+// keybindText is the plain-text projection of the bar, used by tests and by the
+// single-line fallback on very short terminals.
 func keybindText(s State) string {
-	left := keybindContextText(s)
-	if right := keybindGlobalText(s); right != "" {
-		return left + " · " + right
+	entries := keybindEntries(s)
+	parts := make([]string, 0, len(entries))
+	for _, e := range entries {
+		parts = append(parts, e.key+" "+e.desc)
 	}
-	return left
+	return strings.Join(parts, " · ")
 }
 
-// keybindMiddle lays out the bar's interior in two zones. The right (global)
-// zone is measured first and kept whole; the left (contextual) zone gives up
-// width, truncating with a marker, and collapses entirely when there is no
-// room for a useful contextual segment.
-func keybindMiddle(left, right string, width int) string {
-	if width <= 0 {
-		return ""
+const maxKeybindsPerRow = 7
+
+func keybindRowWidth(entries []keybind) int {
+	w := 0
+	for i, e := range entries {
+		if i > 0 {
+			w += 3 // " · "
+		}
+		w += ansi.StringWidth(e.key) + 1 + ansi.StringWidth(e.desc)
 	}
-	if right == "" {
-		return fit(" "+left+" ", width)
+	return w
+}
+
+// packKeybinds wraps entries into rows of at most maxKeybindsPerRow items and
+// never wider than width. A single over-wide entry gets its own row and is
+// truncated at render time.
+func packKeybinds(entries []keybind, width int) [][]keybind {
+	var rows [][]keybind
+	var row []keybind
+	for _, e := range entries {
+		candidate := append(append([]keybind(nil), row...), e)
+		if len(row) > 0 && (len(row) >= maxKeybindsPerRow || keybindRowWidth(candidate) > width) {
+			rows = append(rows, row)
+			row = []keybind{e}
+			continue
+		}
+		row = candidate
 	}
-	rw := ansi.StringWidth(right)
-	if rw >= width {
-		return fit(right, width)
+	if len(row) > 0 {
+		rows = append(rows, row)
 	}
-	const minLeftWidth = 30
-	leftWidth := width - rw - 1
-	if left == "" || leftWidth < minLeftWidth {
-		return strings.Repeat(" ", width-rw) + right
+	return rows
+}
+
+func keybindBarHeight(s State, cols int) int {
+	if cols < 10 {
+		return 1
 	}
-	leftSeg := ansi.Truncate(" "+left+" ", leftWidth, "…")
-	return fit(leftSeg, leftWidth) + " " + right
+	rows := packKeybinds(keybindEntries(s), cols-2)
+	if len(rows) == 0 {
+		return 3
+	}
+	return 2 + len(rows)
+}
+
+func renderKeybindRow(entries []keybind, t theme) string {
+	var b strings.Builder
+	for i, e := range entries {
+		if i > 0 {
+			b.WriteString(t.fg(cBorder).Render(" · "))
+		}
+		b.WriteString(t.bold(cActive).Render(e.key))
+		b.WriteString(" ")
+		b.WriteString(t.fg(cDim).Render(e.desc))
+	}
+	return b.String()
 }
 
 func keybindTitle(s State) string {
@@ -302,28 +358,33 @@ func keybindTitle(s State) string {
 }
 
 func renderKeybindsBar(s State, cols, h int, t theme) []string {
-	text := keybindContextText(s)
-	right := keybindGlobalText(s)
+	entries := keybindEntries(s)
 	if h < 3 || cols < 10 {
-		return []string{fit(keybindMiddle(text, right, cols), cols)}
+		return []string{fit(" "+keybindText(s)+" ", cols)}
+	}
+	rows := packKeybinds(entries, cols-2)
+	avail := h - 2
+	if avail < 1 {
+		avail = 1
+	}
+	if len(rows) > avail {
+		rows = rows[:avail]
 	}
 	title := keybindTitle(s)
-	topFill := cols - 7 - ansi.StringWidth(title)
+	topFill := cols - 5 - ansi.StringWidth(title)
 	if topFill < 0 {
 		topFill = 0
 	}
 	top := "╭─ " + title + " " + strings.Repeat("─", topFill) + "╮"
-	if w := ansi.StringWidth(top); w != cols {
-		top = fit(top, cols)
-	}
-	middle := keybindMiddle(text, right, cols-2)
+	top = fit(top, cols)
 	bottom := "╰" + strings.Repeat("─", maxInt(0, cols-2)) + "╯"
 	border := t.fg(cBorder)
-	return []string{
-		border.Render(top),
-		border.Render("│") + middle + border.Render("│"),
-		border.Render(bottom),
+	out := []string{border.Render(top)}
+	for _, row := range rows {
+		out = append(out, border.Render("│")+fit(renderKeybindRow(row, t), cols-2)+border.Render("│"))
 	}
+	out = append(out, border.Render(bottom))
+	return out
 }
 
 func paneBox(content []string, w, h int, focused bool, t theme) []string {
@@ -361,6 +422,10 @@ func paneTopBorder(w int, title string, focused bool, t theme) string {
 }
 
 func paneBoxTitle(content []string, w, h int, focused bool, title string, t theme) []string {
+	return paneBoxTitleFooters(content, w, h, focused, title, "", "", t)
+}
+
+func paneBoxTitleFooters(content []string, w, h int, focused bool, title, footerLeft, footerRight string, t theme) []string {
 	if w < 4 {
 		w = 4
 	}
@@ -375,6 +440,9 @@ func paneBoxTitle(content []string, w, h int, focused bool, title string, t them
 		} else {
 			rows[i] = strings.Repeat(" ", innerW)
 		}
+	}
+	if innerH > 0 && (footerLeft != "" || footerRight != "") {
+		rows[innerH-1] = paneFooter(footerLeft, footerRight, innerW)
 	}
 	st := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -404,6 +472,24 @@ func paneBoxTitle(content []string, w, h int, focused bool, title string, t them
 	return out
 }
 
+func paneFooter(left, right string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	rightWidth := ansi.StringWidth(right)
+	if rightWidth >= width {
+		return fit(ansi.Truncate(right, width, "…"), width)
+	}
+	if left == "" {
+		return strings.Repeat(" ", width-rightWidth) + right
+	}
+	avail := width - rightWidth - 1
+	if avail < 4 {
+		return strings.Repeat(" ", width-rightWidth) + right
+	}
+	return fit(ansi.Truncate(left, avail, "…"), avail) + " " + right
+}
+
 func renderFilesPane(s State, w, h int, t theme) []string {
 	innerH := h - 2
 	if innerH < 1 {
@@ -423,8 +509,7 @@ func renderFilesPane(s State, w, h int, t theme) []string {
 	}
 	rows, selected := treeDisplay(s)
 	content := make([]string, 0, innerH)
-	content = append(content, t.bold(cFile).Render(fmt.Sprintf("files (%d)", len(s.View.Files))))
-	visible := innerH - 1
+	visible := innerH
 	if visible < 0 {
 		visible = 0
 	}
@@ -472,7 +557,7 @@ func renderFilesPane(s State, w, h int, t theme) []string {
 			t.fg(cAdd).Render(stats) + t.fg(cDim).Render(marker)
 		content = append(content, line)
 	}
-	return paneBox(content, w, h, s.Focus == PaneFiles, t)
+	return paneBoxTitle(content, w, h, s.Focus == PaneFiles, "Explorer", t)
 }
 
 func statusGlyph(status string) (string, string) {
@@ -502,27 +587,27 @@ func renderContentPane(s State, w, h int, t theme) []string {
 			commentCount++
 		}
 	}
-	paneTitle := fmt.Sprintf("Total comments %d · this file %d", len(visible), commentCount)
+	footerRight := fmt.Sprintf("Total comments %d · this file %d", len(visible), commentCount)
 	if s.LoadError != "" {
-		return paneBoxTitle([]string{
+		return paneBoxTitleFooters([]string{
 			t.bold(cFile).Render("file  " + s.File.Path),
 			t.fg(cDel).Render("could not load: " + s.LoadError),
-		}, w, h, s.Focus == PaneContent, paneTitle, t)
+		}, w, h, s.Focus == PaneContent, "", "", footerRight, t)
 	}
 	if s.File.Path == "" {
-		return paneBoxTitle([]string{t.bold(cFile).Render("file"), t.fg(cDim).Render("select a file")}, w, h, s.Focus == PaneContent, paneTitle, t)
+		return paneBoxTitleFooters([]string{t.bold(cFile).Render("file"), t.fg(cDim).Render("select a file")}, w, h, s.Focus == PaneContent, "", "", footerRight, t)
 	}
 	if s.File.Binary {
-		return paneBoxTitle([]string{
+		return paneBoxTitleFooters([]string{
 			t.bold(cFile).Render("file  " + s.File.Path),
 			t.fg(cDel).Render("binary file — content unavailable, comments disabled"),
-		}, w, h, s.Focus == PaneContent, paneTitle, t)
+		}, w, h, s.Focus == PaneContent, "", "", footerRight, t)
 	}
 	if s.File.TooLarge {
-		return paneBoxTitle([]string{
+		return paneBoxTitleFooters([]string{
 			t.bold(cFile).Render("file  " + s.File.Path),
 			t.fg(cDel).Render("file exceeds 1 MiB — content unavailable, comments disabled"),
-		}, w, h, s.Focus == PaneContent, paneTitle, t)
+		}, w, h, s.Focus == PaneContent, "", "", footerRight, t)
 	}
 
 	diff, isDiff := findDiff(s.View, s.File.Path)
@@ -533,8 +618,8 @@ func renderContentPane(s State, w, h int, t theme) []string {
 		rule := t.fg(cBorder).Render(strings.Repeat("─", maxInt(1, w-4)))
 		lines = append([]contentLine{{text: rule}}, renderDiffLines(s, diff, t, w)...)
 	} else {
-		if s.Presentation == "file" {
-			title = "file  " + s.File.Path + t.fg(cDim).Render("  (full file)")
+		if isDiff {
+			title = fileHeaderText(s, diff, t)
 		}
 		lines = fileLines(s, t)
 	}
@@ -563,16 +648,18 @@ func renderContentPane(s State, w, h int, t theme) []string {
 			scroll = max
 		}
 	}
-	rangeInfo := ""
+	footerLeft := ""
 	if len(lines) > bodyH && bodyH > 0 {
-		rangeInfo = fmt.Sprintf("  %d-%d/%d", scroll+1, minInt(scroll+bodyH, len(lines)), len(lines))
+		footerLeft = fmt.Sprintf("%d-%d/%d", scroll+1, minInt(scroll+bodyH, len(lines)), len(lines))
 	}
-	header := title + rangeInfo
 	if fc := fileComments(s, s.File.Path); len(fc) > 0 {
-		header += "  " + commentBadge(fc[0], t)
+		if footerLeft != "" {
+			footerLeft += "  "
+		}
+		footerLeft += commentBadge(fc[0], t)
 	}
-	content := []string{t.bold(cFile).Render(header)}
-	for i := scroll; i < len(lines) && len(content) < innerH; i++ {
+	content := make([]string, 0, bodyH)
+	for i := scroll; i < len(lines) && len(content) < bodyH; i++ {
 		l := lines[i]
 		bg := l.bg
 		if l.current {
@@ -583,7 +670,7 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if len(lines) == 0 {
 		content = append(content, t.fg(cDim).Render("(empty file)"))
 	}
-	return paneBoxTitle(content, w, h, s.Focus == PaneContent, paneTitle, t)
+	return paneBoxTitleFooters(content, w, h, s.Focus == PaneContent, title, footerLeft, footerRight, t)
 }
 
 func fileLines(s State, t theme) []contentLine {
@@ -628,9 +715,6 @@ func fileHeaderText(s State, d wire.FileDiff, t theme) string {
 	}
 	out := t.bold(cFile).Render("diff  "+name) + " " + t.fg(color).Render(glyph) +
 		t.fg(cAdd).Render(fmt.Sprintf(" +%d -%d", d.Additions, d.Deletions))
-	if fc := fileComments(s, d.Path); len(fc) > 0 {
-		out += "  " + commentBadge(fc[0], t)
-	}
 	return out
 }
 
@@ -665,6 +749,69 @@ func hunkOffsetTotal(files []wire.FileDiff, path string) (offset, total int) {
 	return offset, total
 }
 
+func fileLineText(lines []wire.FileLine, number int) string {
+	if number <= 0 || number > len(lines) {
+		return ""
+	}
+	return lines[number-1].Text
+}
+
+func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.DiffLine, fileIdx, hi int, matches []searchMatch, oldLine, newLine int) contentLine {
+	oldNum, newNum := "", ""
+	cur := false
+	sign := " "
+	color, bg := cText, ""
+	switch l.Kind {
+	case "add":
+		if newLine > 0 {
+			newNum = fmt.Sprintf("%d", newLine)
+		}
+		sign = "+"
+		color, bg = cAdd, "22"
+		cur = newLine > 0 && newLine == s.LineCursor+1
+	case "del":
+		if oldLine > 0 {
+			oldNum = fmt.Sprintf("%d", oldLine)
+		}
+		sign = "-"
+		color, bg = cDel, "52"
+		cur = oldLine > 0 && oldLine == s.LineCursor+1
+	default:
+		if oldLine > 0 {
+			oldNum = fmt.Sprintf("%d", oldLine)
+		}
+		if newLine > 0 {
+			newNum = fmt.Sprintf("%d", newLine)
+		}
+		color = cText
+		cur = newLine > 0 && newLine == s.LineCursor+1
+	}
+	marker := " "
+	if cur {
+		marker = "▸"
+	}
+	gutter := t.fg(color).Render(fmt.Sprintf("%s %4s %4s %s", marker, oldNum, newNum, sign))
+	text := highlightLine(t, lexer, l.Text)
+	if len(matches) > 0 {
+		ln, side := l.NewLine, wire.SideNew
+		if l.Kind == "del" {
+			ln, side = l.OldLine, wire.SideOld
+		}
+		if highlighted, ok := searchHighlightLine(t, l.Text, s, matches, fileIdx, hi, ln, side); ok {
+			text = highlighted
+		}
+	}
+	inline := ""
+	ln, side := l.NewLine, wire.SideNew
+	if l.Kind == "del" {
+		ln, side = l.OldLine, wire.SideOld
+	}
+	if ln > 0 && (!s.Editor || s.LineCursor+1 != ln) {
+		inline = inlineComments(s, d.Path, ln, side, t)
+	}
+	return contentLine{text: gutter + " " + text, current: cur, bg: bg, inline: inline}
+}
+
 func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 	lexer := lexerFor(d.Path, s.File.Language)
 	offset, total := hunkOffsetTotal(s.View.Files, d.Path)
@@ -679,13 +826,40 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 	if s.SearchActive && s.SearchQuery != "" {
 		searchMatches, _ = buildSearchMatches(s.View, s.SearchQuery)
 	}
+	deleted := d.Status == "deleted"
 	var out []contentLine
+	oldPos, newPos := 1, 1
 	for hi, h := range d.Hunks {
+		gap := h.OldStart - oldPos
+		if !deleted {
+			if gapNew := h.NewStart - newPos; gapNew < gap {
+				gap = gapNew
+			}
+		}
+		if gap < 0 {
+			gap = 0
+		}
+		for k := 0; k < gap; k++ {
+			oldLine, newLine := oldPos, newPos
+			text := fileLineText(s.File.Lines, newLine)
+			if deleted {
+				text = fileLineText(s.File.Lines, oldLine)
+			}
+			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
+				Kind: "context", OldLine: oldLine, NewLine: newLine, Text: text,
+			}, fileIdx, hi, searchMatches, oldLine, newLine))
+			if oldPos > 0 {
+				oldPos++
+			}
+			if newPos > 0 {
+				newPos++
+			}
+		}
 		if hi > 0 {
 			out = append(out, contentLine{text: ""})
 		}
 		decl := declarationAbove(s.File.Lines, h.NewStart)
-		if d.Status == "deleted" {
+		if deleted {
 			decl = declarationAbove(s.File.Lines, h.OldStart)
 		}
 		headerText := h.Header
@@ -710,60 +884,40 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			if l.NewLine > 0 {
 				newLine = l.NewLine
 			}
-			oldNum, newNum := "", ""
-			cur := false
-			sign := " "
-			color, bg := cText, ""
+			out = append(out, diffLineRow(s, d, t, lexer, l, fileIdx, hi, searchMatches, oldLine, newLine))
 			switch l.Kind {
 			case "add":
-				newNum = fmt.Sprintf("%d", newLine)
-				sign = "+"
-				color, bg = cAdd, "22"
-				cur = newLine == s.LineCursor+1
 				newLine++
 			case "del":
-				oldNum = fmt.Sprintf("%d", oldLine)
-				sign = "-"
-				color, bg = cDel, "52"
-				cur = oldLine == s.LineCursor+1
 				oldLine++
 			default:
-				oldNum = fmt.Sprintf("%d", oldLine)
-				newNum = fmt.Sprintf("%d", newLine)
-				color = cText
-				cur = newLine == s.LineCursor+1
 				oldLine++
 				newLine++
 			}
-			marker := " "
-			if cur {
-				marker = "▸"
+		}
+		oldPos, newPos = oldLine, newLine
+	}
+	totalLines := len(s.File.Lines)
+	if deleted {
+		for oldPos > 0 && oldPos <= totalLines {
+			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
+				Kind: "context", OldLine: oldPos, Text: fileLineText(s.File.Lines, oldPos),
+			}, fileIdx, len(d.Hunks)-1, searchMatches, oldPos, 0))
+			oldPos++
+		}
+	} else {
+		for newPos > 0 && newPos <= totalLines {
+			oldLine := oldPos
+			if oldLine < 0 {
+				oldLine = 0
 			}
-			gutter := t.fg(color).Render(fmt.Sprintf("%s %4s %4s %s", marker, oldNum, newNum, sign))
-			text := highlightLine(t, lexer, l.Text)
-			if len(searchMatches) > 0 {
-				ln, side := l.NewLine, wire.SideNew
-				if l.Kind == "del" {
-					ln, side = l.OldLine, wire.SideOld
-				}
-				if highlighted, ok := searchHighlightLine(t, l.Text, s, searchMatches, fileIdx, hi, ln, side); ok {
-					text = highlighted
-				}
+			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
+				Kind: "context", OldLine: oldLine, NewLine: newPos, Text: fileLineText(s.File.Lines, newPos),
+			}, fileIdx, len(d.Hunks)-1, searchMatches, oldLine, newPos))
+			if oldPos > 0 {
+				oldPos++
 			}
-			inline := ""
-			ln, side := l.NewLine, wire.SideNew
-			if l.Kind == "del" {
-				ln, side = l.OldLine, wire.SideOld
-			}
-			if !s.Editor || s.LineCursor+1 != ln {
-				inline = inlineComments(s, d.Path, ln, side, t)
-			}
-			out = append(out, contentLine{
-				text:    gutter + " " + text,
-				current: cur,
-				bg:      bg,
-				inline:  inline,
-			})
+			newPos++
 		}
 	}
 	return out
@@ -879,10 +1033,46 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 		searchMatches, _ = buildSearchMatches(s.View, s.SearchQuery)
 	}
 	offset, total := hunkOffsetTotal(s.View.Files, d.Path)
+	deleted := d.Status == "deleted"
 	var out []contentLine
+	oldPos, newPos := 1, 1
+	emitContext := func(oldLine, newLine, hi int) {
+		text := fileLineText(s.File.Lines, newLine)
+		if deleted {
+			text = fileLineText(s.File.Lines, oldLine)
+		}
+		l := wire.DiffLine{Kind: "context", OldLine: oldLine, NewLine: newLine, Text: text}
+		left, lc := strings.Repeat(" ", leftW), false
+		right, rc := strings.Repeat(" ", rightW), false
+		if oldLine > 0 {
+			left, lc = splitSideLine(s, t, lexer, d.Path, l, oldLine, " ", cText, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
+		}
+		if newLine > 0 {
+			right, rc = splitSideLine(s, t, lexer, d.Path, l, newLine, " ", cText, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+		}
+		out = append(out, contentLine{text: left + sep + right, current: lc || rc})
+	}
 	for hi, h := range d.Hunks {
 		if hi > 0 {
 			out = append(out, contentLine{text: ""})
+		}
+		gap := h.OldStart - oldPos
+		if !deleted {
+			if gapNew := h.NewStart - newPos; gapNew < gap {
+				gap = gapNew
+			}
+		}
+		if gap < 0 {
+			gap = 0
+		}
+		for k := 0; k < gap; k++ {
+			emitContext(oldPos, newPos, hi)
+			if oldPos > 0 {
+				oldPos++
+			}
+			if newPos > 0 {
+				newPos++
+			}
 		}
 		decl := declarationAbove(s.File.Lines, h.NewStart)
 		if d.Status == "deleted" {
@@ -934,6 +1124,30 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 			}
 		}
 		flush()
+		oldPos, newPos = h.OldStart, h.NewStart
+		for _, l := range h.Lines {
+			if l.Kind != "add" {
+				oldPos++
+			}
+			if l.Kind != "del" {
+				newPos++
+			}
+		}
+	}
+	totalLines := len(s.File.Lines)
+	if deleted {
+		for oldPos > 0 && oldPos <= totalLines {
+			emitContext(oldPos, 0, len(d.Hunks)-1)
+			oldPos++
+		}
+	} else {
+		for newPos > 0 && newPos <= totalLines {
+			emitContext(oldPos, newPos, len(d.Hunks)-1)
+			if oldPos > 0 {
+				oldPos++
+			}
+			newPos++
+		}
 	}
 	return out
 }

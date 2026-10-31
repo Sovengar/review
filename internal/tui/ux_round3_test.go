@@ -202,7 +202,7 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 	}
 }
 
-func TestKeybindsBarUsesRoundedBorderAndTruncatesOneLine(t *testing.T) {
+func TestKeybindsBarUsesRoundedBorderAndWraps(t *testing.T) {
 	_, m := fixture(t)
 	for _, size := range []struct{ w, h int }{{120, 40}, {80, 30}, {30, 12}, {12, 8}} {
 		m.State.Width, m.State.Height = size.w, size.h
@@ -210,7 +210,7 @@ func TestKeybindsBarUsesRoundedBorderAndTruncatesOneLine(t *testing.T) {
 		checkFrame(t, frame, size.w, size.h)
 		lines := strings.Split(frame, "\n")
 		if size.h >= 12 {
-			bar := strings.Join(lines[len(lines)-3:], "\n")
+			bar := strings.Join(footerLines(lines), "\n")
 			if !strings.Contains(bar, "╭") || !strings.Contains(bar, "╰") || !strings.Contains(bar, "keys") {
 				t.Fatalf("%dx%d keybinds bar lacks a rounded border/title:\n%s", size.w, size.h, bar)
 			}
@@ -622,8 +622,8 @@ func TestFilePresentationContainsUnchangedLinesAndPreservesCursorAndComments(t *
 	m.State.Focus = PaneContent
 	m.State.LineCursor = 1
 	diffFrame := Render(m.State)
-	if strings.Contains(diffFrame, "five") {
-		t.Fatalf("diff presentation unexpectedly shows unchanged line five:\n%s", diffFrame)
+	if !strings.Contains(diffFrame, "five") || !strings.Contains(diffFrame, "four") {
+		t.Fatalf("expanded diff presentation missing unchanged lines:\n%s", diffFrame)
 	}
 	if !strings.Contains(diffFrame, "keep marker") {
 		t.Fatal("comment marker missing in diff presentation")
@@ -643,8 +643,8 @@ func TestFilePresentationContainsUnchangedLinesAndPreservesCursorAndComments(t *
 	if m.State.Presentation != "diff" || m.State.LineCursor != 1 {
 		t.Fatalf("toggle back: presentation=%q cursor=%d", m.State.Presentation, m.State.LineCursor)
 	}
-	if strings.Contains(Render(m.State), "five") {
-		t.Fatal("diff presentation still shows unchanged lines after toggle back")
+	if !strings.Contains(Render(m.State), "five") {
+		t.Fatal("expanded diff presentation lost unchanged lines after toggle back")
 	}
 }
 

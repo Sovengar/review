@@ -71,7 +71,7 @@ func fixture(t *testing.T) (*fakeService, *Model) {
 func TestRenderIsPureProjectionWithAlwaysVisibleQueue(t *testing.T) {
 	_, m := fixture(t)
 	out := Render(m.State)
-	for _, want := range []string{"TURN", "files", "queue (1)", "queued note"} {
+	for _, want := range []string{"TURN", "Explorer", "queue (1)", "queued note"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("render missing %q:\n%s", want, out)
 		}

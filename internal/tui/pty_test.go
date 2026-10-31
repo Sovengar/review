@@ -252,7 +252,7 @@ func assertFrame(t *testing.T, frame string, cols, rows int) {
 			t.Fatalf("line %d width %d > cols %d: %q", i, w, cols, line)
 		}
 	}
-	for _, title := range []string{"files", "diff", "queue"} {
+	for _, title := range []string{"Explorer", "diff", "queue"} {
 		if !strings.Contains(frame, title) {
 			t.Fatalf("frame missing pane title %q\n%s", title, frame)
 		}
@@ -293,7 +293,7 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 
 	p.waitFor(func(s string) bool {
 		f := latestFrame(s)
-		return strings.Contains(f, "files") && len(frameLines(f)) == 40
+		return strings.Contains(f, "Explorer") && len(frameLines(f)) == 40
 	}, 5*time.Second)
 
 	frame := latestFrame(p.transcript())
@@ -305,7 +305,7 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 		t.Fatalf("queue body or state badge missing:\n%s", frame)
 	}
 	if !strings.Contains(frame, "src/") || !strings.Contains(frame, "nested/") {
-		t.Fatalf("files pane is not a nested tree:\n%s", frame)
+		t.Fatalf("Explorer pane is not a nested tree:\n%s", frame)
 	}
 
 	// Focus switch must restyle the frame.
@@ -323,7 +323,7 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 	p.resize(80, 24)
 	resized := p.waitFor(func(s string) bool {
 		f := latestFrame(s)
-		return len(frameLines(f)) == 24 && strings.Contains(f, "files")
+		return len(frameLines(f)) == 24 && strings.Contains(f, "Explorer")
 	}, 5*time.Second)
 	assertFrame(t, latestFrame(resized), 80, 24)
 	if strings.Count(latestFrame(resized), "\x1b[38;") == 0 {
@@ -367,7 +367,7 @@ func TestPTYNoColorAndDumbTermStayAlignedAndMonochrome(t *testing.T) {
 			p := startPTY(t, dir, 80, 24, tc.env, bin, "tui", "--scope", "workspace", "--session", "pty", "--handoff", handoff)
 			p.waitFor(func(s string) bool {
 				f := latestFrame(s)
-				return strings.Contains(f, "files") && len(frameLines(f)) == 24
+				return strings.Contains(f, "Explorer") && len(frameLines(f)) == 24
 			}, 5*time.Second)
 			frame := latestFrame(p.transcript())
 			assertFrame(t, frame, 80, 24)
@@ -406,7 +406,7 @@ func TestPTYSelectionLoadsWithoutEnter(t *testing.T) {
 	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty2", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestFrame(s)
-		return strings.Contains(f, "docs/readme.md") && strings.Contains(f, "files")
+		return strings.Contains(f, "docs/readme.md") && strings.Contains(f, "Explorer")
 	}, 5*time.Second)
 	// One selection move must load the new file without pressing enter.
 	p.write("j")
@@ -781,7 +781,7 @@ func TestPTYSearchCrossesAFileBoundary(t *testing.T) {
 	p.write("n")
 	frame := p.waitFor(func(s string) bool {
 		f := latestFrame(s)
-		return strings.Contains(f, "diff  beta.txt") && strings.Contains(f, "match 2/2")
+		return strings.Contains(f, "diff  beta.txt") && strings.Contains(f, "match 2/2") && strings.Contains(f, "beta change")
 	}, 3*time.Second)
 	if !strings.Contains(latestFrame(frame), "beta change") {
 		t.Fatalf("search did not select beta content:\n%s", latestFrame(frame))

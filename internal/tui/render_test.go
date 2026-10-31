@@ -87,7 +87,7 @@ func TestRenderColoredRichFrameCoversAllPanesAndSyntax(t *testing.T) {
 		if !strings.Contains(frame, "\x1b[38;") {
 			t.Fatalf("focus %v lost colour", focus)
 		}
-		for _, want := range []string{"files", "diff", "queue (4)", "[pending]", "[stale]", "[sent]", "[resolved]", "+2 -1"} {
+		for _, want := range []string{"Explorer", "diff", "queue (4)", "[pending]", "[stale]", "[sent]", "[resolved]", "+2 -1"} {
 			if !strings.Contains(frame, want) {
 				t.Fatalf("focus %v missing %q\n%s", focus, want, frame)
 			}
@@ -152,7 +152,7 @@ func TestRenderScrollsFilesContentQueueAndDiffWithoutHunks(t *testing.T) {
 	s.File.Lines = append(s.File.Lines, wire.FileLine{N: 4, Text: "four"}, wire.FileLine{N: 5, Text: "five"})
 	frame := Render(s)
 	checkFrame(t, frame, 120, 40)
-	if !strings.Contains(frame, "file-") || !strings.Contains(frame, "file  src/main.go") {
+	if !strings.Contains(frame, "file-") || !strings.Contains(frame, "src/main.go") {
 		t.Fatalf("scrolled tree or file content missing:\n%s", frame)
 	}
 

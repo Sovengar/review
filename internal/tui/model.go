@@ -151,14 +151,22 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.move(-10)
 	case "pagedown":
 		m.move(10)
-	case "home":
-		if m.State.Focus == PaneContent {
+	case "home", "g":
+		if m.State.Focus == PaneContent || k == "g" {
 			m.State.LineCursor = 0
 		}
-	case "end":
-		if m.State.Focus == PaneContent {
+	case "end", "G":
+		if m.State.Focus == PaneContent || k == "G" {
 			m.State.LineCursor = maxInt(0, len(m.State.File.Lines)-1)
 		}
+	case "n":
+		m.gotoHunk(1)
+	case "p":
+		m.gotoHunk(-1)
+	case "J":
+		m.gotoFile(1)
+	case "K":
+		m.gotoFile(-1)
 	case "enter":
 		if m.State.Focus == PaneFiles {
 			m.LoadSelection()
@@ -178,6 +186,91 @@ func (m *Model) Update(msg KeyMsg) bool {
 		}
 	}
 	return false
+}
+
+
+func (m *Model) currentDiff() (wire.FileDiff, bool) {
+	return findDiff(m.State.View, m.State.File.Path)
+}
+
+func (m *Model) gotoFile(d int) {
+	n := len(m.State.View.Files)
+	if n == 0 {
+		return
+	}
+	m.State.FileCursor = ((m.State.FileCursor+d)%n + n) % n
+	if err := m.openPath(m.selectedPath()); err != nil {
+		m.State.LoadError = err.Error()
+		return
+	}
+	m.pendingSelection = false
+	m.State.HunkCursor = 0
+}
+
+func (m *Model) fileWithHunks(from, step int) int {
+	n := len(m.State.View.Files)
+	if n == 0 {
+		return -1
+	}
+	for i := 0; i < n; i++ {
+		idx := ((from+step*i)%n + n) % n
+		if len(m.State.View.Files[idx].Hunks) > 0 {
+			return idx
+		}
+	}
+	return -1
+}
+
+func (m *Model) gotoHunk(d int) {
+	diff, ok := m.currentDiff()
+	if !ok || len(diff.Hunks) == 0 {
+		idx := m.fileWithHunks(m.State.FileCursor, d)
+		if idx < 0 {
+			return
+		}
+		m.State.FileCursor = idx
+		if err := m.openPath(m.selectedPath()); err != nil {
+			m.State.LoadError = err.Error()
+			return
+		}
+		m.pendingSelection = false
+		m.State.HunkCursor = 0
+		diff, ok = m.currentDiff()
+		if !ok || len(diff.Hunks) == 0 {
+			return
+		}
+		m.State.LineCursor = maxInt(0, diff.Hunks[0].NewStart-1)
+		return
+	}
+	next := m.State.HunkCursor + d
+	if next >= 0 && next < len(diff.Hunks) {
+		m.State.HunkCursor = next
+		m.State.LineCursor = maxInt(0, diff.Hunks[next].NewStart-1)
+		return
+	}
+	// Cross into the next/previous changed file with hunks.
+	idx := m.fileWithHunks(m.State.FileCursor+d, d)
+	if idx < 0 || idx == m.State.FileCursor {
+		m.State.HunkCursor = clamp(m.State.HunkCursor+d, 0, len(diff.Hunks)-1)
+		m.State.LineCursor = maxInt(0, diff.Hunks[m.State.HunkCursor].NewStart-1)
+		return
+	}
+	m.State.FileCursor = idx
+	if err := m.openPath(m.selectedPath()); err != nil {
+		m.State.LoadError = err.Error()
+		return
+	}
+	m.pendingSelection = false
+	nd, ok := m.currentDiff()
+	if !ok || len(nd.Hunks) == 0 {
+		return
+	}
+	if d > 0 {
+		m.State.HunkCursor = 0
+	} else {
+		m.State.HunkCursor = len(nd.Hunks) - 1
+	}
+	m.State.LineCursor = maxInt(0, nd.Hunks[m.State.HunkCursor].NewStart-1)
 }
 
 func (m *Model) View() string { return Render(m.State) }

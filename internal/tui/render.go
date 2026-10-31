@@ -135,10 +135,10 @@ func shortRef(ref string) string {
 func renderFooter(s State, cols int, t theme) string {
 	var text string
 	if s.Message != "" {
-		text = " ! " + s.Message + "   keys: tab focus  j/k move  enter open  c comment  x delete  s send  q cancel"
+		text = " ! " + s.Message + "   keys: tab j/k n/p hunk J/K file g/G c line C file e editor x del s send q cancel  scope: turn session workspace"
 		text = t.fg(cError).Render(text)
 	} else {
-		text = " keys: tab focus  j/k move  enter open  c comment  x delete  s send  q cancel   scope: turn session workspace "
+		text = " keys: tab j/k n/p hunk J/K file g/G c line C file e editor x del s send q cancel  scope: turn session workspace"
 		text = t.fg(cDim).Render(text)
 	}
 	return fit(text, cols)

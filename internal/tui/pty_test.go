@@ -496,3 +496,51 @@ func TestPTYInlineMarkerOnCommentedLine(t *testing.T) {
 	p.write("q")
 	p.waitExit(5 * time.Second)
 }
+
+func TestPTYHunkNavigationMovesBetweenHunks(t *testing.T) {
+	bin := buildReview(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	runGit(t, dir, "config", "user.name", "pty")
+	runGit(t, dir, "config", "user.email", "pty@example.com")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".review/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var orig strings.Builder
+	for i := 1; i <= 40; i++ {
+		orig.WriteString("line-" + fmt.Sprintf("%02d", i) + "-old\n")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte(orig.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	// Change two distant regions so only one hunk is visible at a time.
+	lines := strings.Split(orig.String(), "\n")
+	lines[1] = "line-02-modified"
+	lines[37] = "line-38-modified"
+	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+	p := startPTY(t, dir, 100, 20, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty5", "--handoff", handoff)
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "line-02-modified") && len(frameLines(f)) == 20
+	}, 5*time.Second)
+	p.write("n")
+	frame := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "line-38-modified") && len(frameLines(f)) == 20
+	}, 3*time.Second)
+	if !strings.Contains(latestFrame(frame), "@@ ") {
+		t.Fatalf("hunk header missing after n:\n%s", latestFrame(frame))
+	}
+	p.write("p")
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "line-02-modified") && len(frameLines(f)) == 20
+	}, 3*time.Second)
+	p.write("q")
+	p.waitExit(5 * time.Second)
+}

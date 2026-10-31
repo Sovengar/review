@@ -175,3 +175,61 @@ func TestInlineCommentMarkerOnCommentedLine(t *testing.T) {
 		t.Fatalf("editor did not replace the inline marker (body should remain only in the queue):\n%s", frame)
 	}
 }
+
+func TestHunkAndFileNavigationWraps(t *testing.T) {
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{
+			{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{
+				{Header: "@@ -1,2 +1,2 @@", OldStart: 1, NewStart: 1},
+				{Header: "@@ -20,2 +20,2 @@", OldStart: 20, NewStart: 20},
+			}},
+			{Path: "b.txt", Status: "modified", Hunks: []wire.Hunk{
+				{Header: "@@ -3,2 +3,2 @@", OldStart: 3, NewStart: 3},
+			}},
+		},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{
+		"a.txt": {Path: "a.txt", Lines: make([]wire.FileLine, 30)},
+		"b.txt": {Path: "b.txt", Lines: make([]wire.FileLine, 10)},
+	}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State.File.Path != "a.txt" {
+		t.Fatalf("initial file=%q", m.State.File.Path)
+	}
+	m.Update(KeyMsg{Key: "n"})
+	if m.State.HunkCursor != 1 || m.State.LineCursor != 19 {
+		t.Fatalf("first n: hunk=%d line=%d", m.State.HunkCursor, m.State.LineCursor)
+	}
+	m.Update(KeyMsg{Key: "n"})
+	if m.State.File.Path != "b.txt" || m.State.HunkCursor != 0 || m.State.LineCursor != 2 {
+		t.Fatalf("cross-file n: file=%q hunk=%d line=%d", m.State.File.Path, m.State.HunkCursor, m.State.LineCursor)
+	}
+	m.Update(KeyMsg{Key: "n"})
+	if m.State.File.Path != "a.txt" || m.State.HunkCursor != 0 {
+		t.Fatalf("wrapping n: file=%q hunk=%d", m.State.File.Path, m.State.HunkCursor)
+	}
+	m.Update(KeyMsg{Key: "p"})
+	if m.State.File.Path != "b.txt" || m.State.HunkCursor != 0 {
+		t.Fatalf("wrapping p: file=%q hunk=%d", m.State.File.Path, m.State.HunkCursor)
+	}
+	m.Update(KeyMsg{Key: "J"})
+	if m.State.File.Path != "a.txt" {
+		t.Fatalf("J wrapped to %q", m.State.File.Path)
+	}
+	m.Update(KeyMsg{Key: "K"})
+	if m.State.File.Path != "b.txt" {
+		t.Fatalf("K wrapped to %q", m.State.File.Path)
+	}
+	m.Update(KeyMsg{Key: "g"})
+	if m.State.LineCursor != 0 {
+		t.Fatalf("g line=%d", m.State.LineCursor)
+	}
+	m.Update(KeyMsg{Key: "G"})
+	if m.State.LineCursor != 9 {
+		t.Fatalf("G line=%d", m.State.LineCursor)
+	}
+}

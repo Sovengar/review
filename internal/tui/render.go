@@ -207,7 +207,7 @@ func keybindText(s State) string {
 	case s.Focus == PaneQueue:
 		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	default:
-		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · O editor · e/E/Q panes · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
+		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · O editor · e/E/Q panes · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	}
 }
 
@@ -583,8 +583,12 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			headerText += "  " + decl
 		}
 		headerText += fmt.Sprintf("  (hunk %d/%d)", offset+hi+1, total)
+		headerCurrent := s.CursorHeader && hi == s.HunkCursor
+		if headerCurrent {
+			headerText = "▸ " + headerText
+		}
 		header := t.bold(cHunk).Render(headerText)
-		out = append(out, contentLine{text: header, bg: "234", current: s.CursorHeader && hi == s.HunkCursor})
+		out = append(out, contentLine{text: header, bg: "234", current: headerCurrent})
 		if hc := hunkComments(s, d.Path, h.Fingerprint); len(hc) > 0 {
 			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})
 		}

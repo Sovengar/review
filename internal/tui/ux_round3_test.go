@@ -173,7 +173,7 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		keys  []string
 	}{
 		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "1", "2", "3", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "O", "e", "E", "Q", "i", "1", "2", "3", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "O", "e", "E", "Q", "i", "1", "2", "3", "tab", "s", "q"}},
 		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "1", "2", "3", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
@@ -391,5 +391,78 @@ func TestScopeIsVisibleInTitleAndKeybindBar(t *testing.T) {
 		if !strings.Contains(frame, "["+tc.title+"]") {
 			t.Fatalf("%s not highlighted in keybind bar:\n%s", tc.title, frame)
 		}
+	}
+}
+
+func commentFixture(t *testing.T) (*fakeService, *Model) {
+	t.Helper()
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{
+			{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "fa"}}},
+			{Path: "b.txt", Status: "modified", Hunks: []wire.Hunk{
+				{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "fb1"},
+				{Header: "@@ -8 +8 @@", NewStart: 8, Fingerprint: "fb2"},
+			}},
+		},
+		Comments: []wire.Comment{
+			{ID: "1", Path: "a.txt", Scope: wire.ScopeLine, StartLine: 2, EndLine: 2, Body: "line a", State: wire.StatePending},
+			{ID: "2", Path: "b.txt", Scope: wire.ScopeHunk, HunkFingerprint: "fb2", StartLine: 8, EndLine: 9, Body: "hunk b", State: wire.StatePending},
+			{ID: "3", Path: "b.txt", Scope: wire.ScopeFile, Body: "file b", State: wire.StatePending},
+		},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{
+		"a.txt": {Path: "a.txt", Lines: []wire.FileLine{{N: 1, Text: "one"}, {N: 2, Text: "two"}, {N: 3, Text: "three"}}},
+		"b.txt": {Path: "b.txt", Lines: make([]wire.FileLine, 12)},
+	}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, m
+}
+
+func TestCommentNavigationJumpsAcrossFilesAndWraps(t *testing.T) {
+	_, m := commentFixture(t)
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.File.Path != "a.txt" || m.State.LineCursor != 1 || !strings.Contains(m.State.Message, "1/3") {
+		t.Fatalf("first ]: file=%q line=%d msg=%q", m.State.File.Path, m.State.LineCursor, m.State.Message)
+	}
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.File.Path != "b.txt" || m.State.HunkCursor != 1 || m.State.LineCursor != 7 || !m.State.CursorHeader {
+		t.Fatalf("hunk comment jump: file=%q hunk=%d line=%d header=%v", m.State.File.Path, m.State.HunkCursor, m.State.LineCursor, m.State.CursorHeader)
+	}
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.File.Path != "b.txt" || m.State.LineCursor != 0 || m.State.CursorHeader {
+		t.Fatalf("file comment jump: file=%q line=%d header=%v", m.State.File.Path, m.State.LineCursor, m.State.CursorHeader)
+	}
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.File.Path != "a.txt" || m.State.LineCursor != 1 || !strings.Contains(m.State.Message, "1/3") {
+		t.Fatalf("wrapping ]: file=%q line=%d msg=%q", m.State.File.Path, m.State.LineCursor, m.State.Message)
+	}
+	m.Update(KeyMsg{Key: "["})
+	if m.State.File.Path != "b.txt" || m.State.LineCursor != 0 || !strings.Contains(m.State.Message, "3/3") {
+		t.Fatalf("wrapping [: file=%q line=%d msg=%q", m.State.File.Path, m.State.LineCursor, m.State.Message)
+	}
+}
+
+func TestCommentNavigationShowsIndexAndScrollsTargetIntoView(t *testing.T) {
+	_, m := commentFixture(t)
+	m.State.Width, m.State.Height = 100, 20
+	m.Update(KeyMsg{Key: "]"})
+	m.Update(KeyMsg{Key: "]"})
+	frame := Render(m.State)
+	if !strings.Contains(frame, "comment 2/3") {
+		t.Fatalf("comment index missing from footer:\n%s", frame)
+	}
+	plain := stripANSIForLog(frame)
+	found := false
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.Contains(line, "@@ -8 +8 @@") && strings.Contains(line, "▸") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("target hunk header/cursor not visible after jump:\n%s", plain)
 	}
 }

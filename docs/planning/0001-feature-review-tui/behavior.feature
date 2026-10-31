@@ -96,6 +96,15 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Navigate between comments
+    Given the scope has comments across files and scopes
+    When the reviewer presses ] or [
+    Then the cursor moves to the next or previous comment, wrapping across files
+    And the file selection follows the comment
+    And the content scrolls so a line, hunk or file comment is visible
+    And the line cursor sits on the comment's line
+    And the footer shows the comment index as 3/7
+
   Scenario: Switch scope inside the cockpit
     Given the cockpit is showing one scope
     When the reviewer presses 1, 2 or 3

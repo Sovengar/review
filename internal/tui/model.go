@@ -72,6 +72,7 @@ type Model struct {
 	cache            map[string]wire.File
 	pendingSelection bool
 	commentScope     string
+	commentNav       bool
 }
 
 func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model, error) {
@@ -207,6 +208,10 @@ func (m *Model) Update(msg KeyMsg) bool {
 		if err := m.beginComment(wire.ScopeFile); err != nil {
 			m.State.Message = err.Error()
 		}
+	case "]":
+		m.gotoComment(1)
+	case "[":
+		m.gotoComment(-1)
 	case "x", "delete":
 		if m.State.Focus == PaneQueue && len(m.State.Comments) > 0 {
 			c := m.State.Comments[m.State.QueueCursor]
@@ -300,6 +305,57 @@ func (m *Model) togglePane(p Pane) {
 			}
 		}
 	}
+}
+
+
+func (m *Model) gotoComment(d int) {
+	n := len(m.State.Comments)
+	if n == 0 {
+		m.State.Message = "no comments"
+		return
+	}
+	next := 0
+	if d < 0 {
+		next = n - 1
+	}
+	// When the queue cursor already points at a comment, continue from it.
+	if m.State.QueueCursor >= 0 && m.State.QueueCursor < n && m.commentNav {
+		next = ((m.State.QueueCursor+d)%n + n) % n
+	}
+	m.commentNav = true
+	m.State.QueueCursor = next
+	c := m.State.Comments[next]
+	for i, f := range m.State.View.Files {
+		if f.Path != c.Path {
+			continue
+		}
+		m.State.FileCursor = i
+		if err := m.openPath(c.Path); err != nil {
+			m.State.Message = fmt.Sprintf("comment %d/%d: %s", next+1, n, err.Error())
+			return
+		}
+		m.pendingSelection = false
+		break
+	}
+	scope := commentScope(c)
+	m.State.CursorHeader = scope == wire.ScopeHunk
+	m.State.HunkCursor = 0
+	if scope == wire.ScopeHunk {
+		if diff, ok := findDiff(m.State.View, c.Path); ok {
+			for i, h := range diff.Hunks {
+				if h.Fingerprint == c.HunkFingerprint {
+					m.State.HunkCursor = i
+					break
+				}
+			}
+		}
+	}
+	line := c.StartLine - 1
+	if scope == wire.ScopeFile || line < 0 {
+		line = 0
+	}
+	m.State.LineCursor = clamp(line, 0, maxInt(0, len(m.State.File.Lines)-1))
+	m.State.Message = fmt.Sprintf("comment %d/%d", next+1, n)
 }
 
 func (m *Model) currentDiff() (wire.FileDiff, bool) {

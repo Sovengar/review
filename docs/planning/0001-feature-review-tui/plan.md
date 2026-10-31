@@ -188,7 +188,7 @@ Phase: execution
 | The worktree moves while a workspace review is open | ✅ | |
 | Comment on a hunk | ✅ | |
 | Comment on a line outside any diff | ✅ | |
-| A binary or oversized file is listed but not commentable | ⬜ | |
+| A binary or oversized file is listed but not commentable | ✅ | |
 | A comment survives the agent editing the same region | ✅ | |
 | A comment that cannot be placed becomes stale | ✅ | |
 | Send the review to Pi | ⬜ | |
@@ -196,4 +196,4 @@ Phase: execution
 | A crashed or timed-out cockpit sends nothing | ⬜ | |
 | Every core command is machine-readable | ⬜ | |
 | Prune review references | ✅ | |
-| The cockpit is a pure projection | ⬜ | |
+| The cockpit is a pure projection | ✅ | |

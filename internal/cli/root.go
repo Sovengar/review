@@ -15,6 +15,7 @@ import (
 	"reviewcli.dev/review/internal/gitx"
 	"reviewcli.dev/review/internal/review"
 	"reviewcli.dev/review/internal/snapshot"
+	"reviewcli.dev/review/internal/tui"
 	"reviewcli.dev/review/internal/wire"
 )
 
@@ -233,9 +234,6 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 	if *handoff == "" {
 		return report(stdout, stderr, nil, usage("tui needs --handoff FILE"))
 	}
-	if !*headless {
-		return report(stdout, stderr, nil, usage("interactive TUI is not wired yet; use --headless"))
-	}
 	if *action == "none" {
 		return report(stdout, stderr, wire.Ack{OK: true, Message: "no handoff written"}, nil)
 	}
@@ -243,19 +241,34 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return report(stdout, stderr, nil, err)
 	}
-	b, err := svc.BuildBundle(*scope)
-	if err != nil && *action == wire.ActionSend {
-		return report(stdout, stderr, nil, err)
+	if !*headless {
+		err := tui.Run(svc, *session, *scope, *handoff, *delivery, func(action string) error {
+			_, err := finishHandoff(svc, *scope, *handoff, action, *delivery)
+			return err
+		})
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		return 0
+	}
+	h, err := finishHandoff(svc, *scope, *handoff, *action, *delivery)
+	return report(stdout, stderr, h, err)
+}
+
+func finishHandoff(svc *review.Service, scope, path, action, delivery string) (wire.Handoff, error) {
+	b, err := svc.BuildBundle(scope)
+	if err != nil && action == wire.ActionSend {
+		return wire.Handoff{}, err
 	}
 	if err != nil {
 		b = wire.Bundle{}
 	}
-	h, err := bundle.NewHandoff(*action, *delivery, b)
+	h, err := bundle.NewHandoff(action, delivery, b)
 	if err != nil {
-		return report(stdout, stderr, nil, err)
+		return wire.Handoff{}, err
 	}
-	if err := bundle.WriteHandoff(*handoff, h); err != nil {
-		return report(stdout, stderr, nil, err)
+	if err := bundle.WriteHandoff(path, h); err != nil {
+		return wire.Handoff{}, err
 	}
 	if h.Action == wire.ActionSend {
 		ids := make([]string, 0, len(b.Comments))
@@ -263,10 +276,10 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 			ids = append(ids, c.ID)
 		}
 		if err := svc.MarkSent(ids); err != nil {
-			return report(stdout, stderr, nil, err)
+			return wire.Handoff{}, err
 		}
 	}
-	return report(stdout, stderr, h, nil)
+	return h, nil
 }
 
 func runComment(args []string, stdout, stderr io.Writer) int {

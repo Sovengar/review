@@ -1,0 +1,109 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"reviewcli.dev/review/internal/review"
+	"reviewcli.dev/review/internal/wire"
+)
+
+type fakeService struct {
+	view    wire.View
+	tree    wire.Tree
+	files   map[string]wire.File
+	added   []review.CommentInput
+	deleted []string
+}
+
+func (f *fakeService) OpenScope(scope string) (wire.View, error) { return f.view, nil }
+func (f *fakeService) ListTree(ref string) (wire.Tree, error)    { return f.tree, nil }
+func (f *fakeService) OpenFile(ref, path, side string) (wire.File, error) {
+	return f.files[path], nil
+}
+func (f *fakeService) AddComment(in review.CommentInput) (wire.Comment, error) {
+	f.added = append(f.added, in)
+	return wire.Comment{ID: "c", Path: in.Path, StartLine: in.StartLine, EndLine: in.EndLine, Body: in.Body, State: wire.StatePending}, nil
+}
+func (f *fakeService) DeleteComment(id string) error { f.deleted = append(f.deleted, id); return nil }
+func (f *fakeService) MarkSent(ids []string) error   { return nil }
+
+func fixture(t *testing.T) (*fakeService, *Model) {
+	view := wire.View{
+		Scope: "turn", Refs: wire.Refs{From: "fromref", To: "toref"},
+		Files:    []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", Lines: []wire.DiffLine{{Kind: "add", Text: "new"}}}}}},
+		Comments: []wire.Comment{{ID: "c1", Path: "a.txt", StartLine: 1, EndLine: 1, Body: "queued note", State: wire.StatePending}},
+	}
+	svc := &fakeService{
+		view: view,
+		tree: wire.Tree{Ref: "toref", Entries: []wire.TreeEntry{{Path: "a.txt", Kind: "file"}, {Path: "bin.dat", Kind: "binary"}, {Path: "big.txt", Kind: "tooLarge"}}},
+		files: map[string]wire.File{
+			"a.txt":   {Path: "a.txt", Ref: "toref", Lines: []wire.FileLine{{N: 1, Text: "one"}, {N: 2, Text: "two"}}},
+			"bin.dat": {Path: "bin.dat", Ref: "toref", Binary: true},
+			"big.txt": {Path: "big.txt", Ref: "toref", TooLarge: true},
+		},
+	}
+	m, err := NewModel(svc, "s", "turn", "handoff.json", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, m
+}
+
+func TestRenderIsPureProjectionWithAlwaysVisibleQueue(t *testing.T) {
+	_, m := fixture(t)
+	out := Render(m.State)
+	for _, want := range []string{"scope=turn", "turn", "session", "workspace", "files", "queue (1)", "queued note", "fromref", "toref"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("render missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestBinaryAndOversizedFilesShowMessageAndCannotComment(t *testing.T) {
+	svc, m := fixture(t)
+	m.State.FileCursor = 1
+	m.Update(KeyMsg{Key: "enter"})
+	if !strings.Contains(Render(m.State), "binary file") {
+		t.Fatal("binary message missing")
+	}
+	if err := m.beginComment(); err == nil {
+		t.Fatal("binary comment allowed")
+	}
+	m.State.FileCursor = 2
+	m.Update(KeyMsg{Key: "enter"})
+	if !strings.Contains(Render(m.State), "1 MiB") {
+		t.Fatal("oversize message missing")
+	}
+	if err := m.beginComment(); err == nil {
+		t.Fatal("oversized comment allowed")
+	}
+	if len(svc.added) != 0 {
+		t.Fatal("unexpected comment")
+	}
+}
+
+func TestCommentEditorUsesReviewService(t *testing.T) {
+	svc, m := fixture(t)
+	m.State.FileCursor = 0
+	m.Update(KeyMsg{Key: "enter"})
+	m.Update(KeyMsg{Key: "c"})
+	for _, r := range "hello" {
+		m.Update(KeyMsg{Key: string(r)})
+	}
+	m.Update(KeyMsg{Key: "enter"})
+	if len(svc.added) != 1 || svc.added[0].Body != "hello" || svc.added[0].SnapshotRef != "toref" {
+		t.Fatalf("added=%+v", svc.added)
+	}
+}
+
+func TestSendAndCancelCallFinish(t *testing.T) {
+	_, m := fixture(t)
+	var got []string
+	m.Finish = func(action string) error { got = append(got, action); return nil }
+	m.Update(KeyMsg{Key: "s"})
+	m.Update(KeyMsg{Key: "q"})
+	if len(got) != 2 || got[0] != wire.ActionSend || got[1] != wire.ActionCancel {
+		t.Fatalf("finish calls=%v", got)
+	}
+}

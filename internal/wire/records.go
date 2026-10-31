@@ -125,6 +125,10 @@ const (
 
 	SideNew = "new"
 	SideOld = "old"
+
+	ScopeLine = "line"
+	ScopeHunk = "hunk"
+	ScopeFile = "file"
 )
 
 type Comment struct {
@@ -133,6 +137,7 @@ type Comment struct {
 	Session         string `json:"session"`
 	Path            string `json:"path"`
 	Side            string `json:"side"`
+	Scope           string `json:"scope,omitempty"`
 	StartLine       int    `json:"startLine"`
 	EndLine         int    `json:"endLine"`
 	SnapshotRef     string `json:"snapshotRef"`

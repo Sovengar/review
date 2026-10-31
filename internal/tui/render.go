@@ -14,6 +14,7 @@ type contentLine struct {
 	text    string
 	current bool
 	bg      string
+	inline  string
 }
 
 // Render is a pure projection of State. It always returns exactly Height lines
@@ -335,14 +336,18 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if len(lines) > bodyH && bodyH > 0 {
 		rangeInfo = fmt.Sprintf("  %d-%d/%d", scroll+1, minInt(scroll+bodyH, len(lines)), len(lines))
 	}
-	content := []string{t.bold(cFile).Render(title + rangeInfo)}
+	header := title + rangeInfo
+	if fc := fileComments(s, s.File.Path); len(fc) > 0 {
+		header += "  " + commentBadge(fc[0], t)
+	}
+	content := []string{t.bold(cFile).Render(header)}
 	for i := scroll; i < len(lines) && len(content) < innerH; i++ {
 		l := lines[i]
 		bg := l.bg
 		if l.current {
 			bg = "24"
 		}
-		content = append(content, paintLine(l.text, w-2, bg, t.enabled))
+		content = append(content, paintLine(l.text+l.inline, w-2, bg, t.enabled))
 	}
 	if len(lines) == 0 {
 		content = append(content, t.fg(cDim).Render("(empty file)"))
@@ -361,7 +366,11 @@ func fileLines(s State, t theme) []contentLine {
 		}
 		num := t.fg(cDim).Render(fmt.Sprintf("%4d", line.N))
 		text := highlightLine(t, lexer, line.Text)
-		out = append(out, contentLine{text: marker + num + " " + text, current: cur})
+		inline := ""
+		if !s.Editor || s.LineCursor+1 != line.N {
+			inline = inlineComments(s, s.File.Path, line.N, wire.SideNew, t)
+		}
+		out = append(out, contentLine{text: marker + num + " " + text, current: cur, inline: inline})
 	}
 	return out
 }
@@ -372,6 +381,9 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 	for _, h := range d.Hunks {
 		header := t.bold(cHunk).Render(h.Header)
 		out = append(out, contentLine{text: header, bg: "234"})
+		if hc := hunkComments(s, d.Path, h.Fingerprint); len(hc) > 0 {
+			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})
+		}
 		oldLine, newLine := h.OldStart, h.NewStart
 		for _, l := range h.Lines {
 			if l.OldLine > 0 {
@@ -411,10 +423,19 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			}
 			gutter := t.fg(color).Render(fmt.Sprintf("%s %4s %4s %s", marker, oldNum, newNum, sign))
 			text := highlightLine(t, lexer, l.Text)
+			inline := ""
+			ln, side := l.NewLine, wire.SideNew
+			if l.Kind == "del" {
+				ln, side = l.OldLine, wire.SideOld
+			}
+			if !s.Editor || s.LineCursor+1 != ln {
+				inline = inlineComments(s, d.Path, ln, side, t)
+			}
 			out = append(out, contentLine{
 				text:    gutter + " " + text,
 				current: cur,
 				bg:      bg,
+				inline:  inline,
 			})
 		}
 	}
@@ -512,6 +533,70 @@ func wrapEditorText(text string, width int) []string {
 		out = append(out, line)
 	}
 	return out
+}
+
+// commentScope treats an absent scope as line, the append-only default.
+func commentScope(c wire.Comment) string {
+	if c.Scope == "" {
+		return wire.ScopeLine
+	}
+	return c.Scope
+}
+
+func matchesComment(c wire.Comment, path string, line int, side string) bool {
+	if c.Path != path || commentScope(c) != wire.ScopeLine || c.HunkFingerprint != "" {
+		return false
+	}
+	if c.StartLine != line {
+		return false
+	}
+	return c.Side == side || c.Side == ""
+}
+
+func inlineComments(s State, path string, line int, side string, t theme) string {
+	var out string
+	for _, c := range s.Comments {
+		if !matchesComment(c, path, line, side) {
+			continue
+		}
+		out += "  " + commentBadge(c, t)
+	}
+	return out
+}
+
+func hunkComments(s State, path, fingerprint string) []wire.Comment {
+	var out []wire.Comment
+	for _, c := range s.Comments {
+		if c.Path == path && commentScope(c) == wire.ScopeHunk && c.HunkFingerprint == fingerprint {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func fileComments(s State, path string) []wire.Comment {
+	var out []wire.Comment
+	for _, c := range s.Comments {
+		if c.Path == path && commentScope(c) == wire.ScopeFile {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func commentBadge(c wire.Comment, t theme) string {
+	marker, color := "▐", cPending
+	if c.State == wire.StateStale {
+		marker, color = "⚠", cStale
+	}
+	body := c.Body
+	if i := strings.IndexByte(body, '\n'); i >= 0 {
+		body = body[:i]
+	}
+	if len([]rune(body)) > 40 {
+		body = string([]rune(body)[:39]) + "…"
+	}
+	return t.fg(color).Render(marker + " " + body)
 }
 
 func findDiff(v wire.View, path string) (wire.FileDiff, bool) {

@@ -445,3 +445,54 @@ func TestPTYArrowAndModifiedCSIAdvanceExactlyOneFile(t *testing.T) {
 	p.write("q")
 	p.waitExit(5 * time.Second)
 }
+
+func TestPTYInlineMarkerOnCommentedLine(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+
+	scopeCmd := exec.Command(bin, "scope", "workspace", "--session", "pty4")
+	scopeCmd.Dir = dir
+	scopeCmd.Env = append(os.Environ(), "GOPROXY=off")
+	out, err := scopeCmd.Output()
+	if err != nil {
+		t.Fatalf("scope: %v", err)
+	}
+	var view struct {
+		Refs struct {
+			To string `json:"to"`
+		} `json:"refs"`
+	}
+	if err := json.Unmarshal(out, &view); err != nil {
+		t.Fatal(err)
+	}
+	add := exec.Command(bin, "comment", "add", "--session", "pty4", "--path", "src/main.go",
+		"--ref", view.Refs.To, "--start", "4", "--body", "inline-marker")
+	add.Dir = dir
+	add.Env = append(os.Environ(), "GOPROXY=off")
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("comment add: %v\n%s", err, out)
+	}
+
+	p := startPTY(t, dir, 140, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty4", "--handoff", handoff)
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 34
+	}, 5*time.Second)
+	p.write("j")
+	frame := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  src/main.go") && strings.Contains(f, "inline-marker") && len(frameLines(f)) == 34
+	}, 3*time.Second)
+	var commented string
+	for _, line := range frameLines(latestFrame(frame)) {
+		if strings.Contains(line, "inline-marker") && strings.Contains(line, "two") {
+			commented = line
+		}
+	}
+	if commented == "" || !strings.Contains(commented, "▐") {
+		t.Fatalf("inline marker not attached to the commented line:\n%s", latestFrame(frame))
+	}
+	p.write("q")
+	p.waitExit(5 * time.Second)
+}

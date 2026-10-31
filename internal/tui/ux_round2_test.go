@@ -123,3 +123,55 @@ func TestSelectionLoadErrorRendersInsideContentPane(t *testing.T) {
 		t.Fatalf("load error not rendered in content pane:\n%s", frame)
 	}
 }
+
+func TestInlineCommentMarkerOnCommentedLine(t *testing.T) {
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{
+			Header: "@@ -1,2 +1,3 @@", OldStart: 1, NewStart: 1, Fingerprint: "fp1",
+			Lines: []wire.DiffLine{
+				{Kind: "context", OldLine: 1, NewLine: 1, Text: "one"},
+				{Kind: "add", NewLine: 2, Text: "two"},
+				{Kind: "context", OldLine: 2, NewLine: 3, Text: "three"},
+			},
+		}}}},
+		Comments: []wire.Comment{
+			{ID: "1", Path: "a.txt", Side: wire.SideNew, Scope: wire.ScopeLine, StartLine: 2, EndLine: 2, Body: "inline body", State: wire.StatePending},
+			{ID: "2", Path: "a.txt", Side: wire.SideNew, Scope: wire.ScopeHunk, HunkFingerprint: "fp1", StartLine: 1, EndLine: 3, Body: "hunk body", State: wire.StatePending},
+			{ID: "3", Path: "a.txt", Side: wire.SideNew, Scope: wire.ScopeFile, Body: "file body", State: wire.StatePending},
+		},
+	}
+	s := State{View: view, File: wire.File{Path: "a.txt", Language: "text"}, Comments: view.Comments,
+		Scope: "turn", Session: "s", Width: 120, Height: 40, Focus: PaneContent}
+	frame := Render(s)
+	var line2 string
+	for _, line := range strings.Split(frame, "\n") {
+		if strings.Contains(line, " two") && strings.Contains(line, "inline body") {
+			line2 = line
+		}
+	}
+	if line2 == "" || !strings.Contains(line2, "▐") {
+		t.Fatalf("inline marker/body missing on its line:\n%s", frame)
+	}
+	for _, want := range []string{"hunk body", "file body"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("%q missing from content pane:\n%s", want, frame)
+		}
+	}
+
+	// Stale comments keep a distinct marker and are never hidden.
+	s.Comments = []wire.Comment{{ID: "4", Path: "a.txt", Side: wire.SideNew, Scope: wire.ScopeLine, StartLine: 2, EndLine: 2, Body: "stale body", State: wire.StateStale}}
+	frame = Render(s)
+	if !strings.Contains(frame, "⚠") || !strings.Contains(frame, "stale body") {
+		t.Fatalf("stale marker missing:\n%s", frame)
+	}
+
+	// While the editor is open for that line, the inline marker is replaced.
+	s.Comments = view.Comments
+	s.Editor = true
+	s.LineCursor = 1
+	frame = Render(s)
+	if strings.Count(frame, "inline body") != 1 {
+		t.Fatalf("editor did not replace the inline marker (body should remain only in the queue):\n%s", frame)
+	}
+}

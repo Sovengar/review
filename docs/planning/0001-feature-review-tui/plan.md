@@ -189,7 +189,7 @@ Phase: execution
 | Comment on a hunk | ✅ | d33c3fb |
 | Comment on a file, a hunk or a line | ✅ | - |
 | Navigate hunk by hunk | ✅ | - |
-| Open the cockpit with no arguments | ⬜ | - |
+| Open the cockpit with no arguments | ✅ | - |
 | Send without Pi prints the bundle | ⬜ | - |
 | Open the editor at the current file for more context | ⬜ | - |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |

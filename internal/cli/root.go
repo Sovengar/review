@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"reviewcli.dev/review/internal/bundle"
@@ -35,9 +36,7 @@ func usage(format string, args ...any) error {
 // Run executes one CLI invocation and returns the process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		writeError(stdout, "usage", "missing command", "")
-		fmt.Fprintln(stderr, "review: missing command")
-		return 2
+		return runTUIEntry(nil, stdout, stderr, true)
 	}
 	cmd := args[0]
 	switch cmd {
@@ -145,7 +144,53 @@ func newService(session string) (*review.Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if session == "" {
+		session = resolveSession(repo)
+	}
 	return review.New(repo, session)
+}
+
+// resolveSession derives the current session from the environment, then falls
+// back to the most recent session that owns snapshots in this repository.
+func resolveSession(repo *gitx.Repo) string {
+	for _, candidate := range []string{os.Getenv("REVIEW_SESSION"), os.Getenv("PI_SESSION_ID")} {
+		if c := sanitizeSession(candidate); c != "" {
+			return c
+		}
+	}
+	if file := os.Getenv("PI_SESSION_FILE"); file != "" {
+		base := filepath.Base(file)
+		if i := strings.LastIndexByte(base, '.'); i > 0 {
+			base = base[:i]
+		}
+		if c := sanitizeSession(base); c != "" {
+			return c
+		}
+	}
+	sessions, err := snapshot.SessionsWithSnapshots(repo)
+	if err == nil {
+		if best := snapshot.MostRecentSession(repo, sessions); best != "" {
+			return best
+		}
+	}
+	return "default"
+}
+
+func sanitizeSession(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	return out
 }
 
 func runScope(args []string, stdout, stderr io.Writer) int {
@@ -245,36 +290,76 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 }
 
 func runTUI(args []string, stdout, stderr io.Writer) int {
+	return runTUIEntry(args, stdout, stderr, false)
+}
+
+func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int {
 	fs := newFlagSet("tui", stderr)
-	session := addSessionFlag(fs, "default")
+	session := fs.String("session", "", "review session id (derived when omitted)")
 	scope := fs.String("scope", "turn", "turn, session or workspace")
-	handoff := fs.String("handoff", "", "handoff file path")
+	handoff := fs.String("handoff", "", "handoff file path (optional outside Pi)")
 	headless := fs.Bool("headless", false, "run without a terminal")
 	action := fs.String("action", "none", "headless action: send, cancel or none")
 	delivery := fs.String("delivery", wire.DeliverySend, "send, steer or followUp")
+	fs.Usage = func() { fmt.Fprint(stderr, tuiHelpText()) }
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
-	}
-	if *handoff == "" {
-		return report(stdout, stderr, nil, usage("tui needs --handoff FILE"))
-	}
-	if *headless && *action == "none" {
-		return report(stdout, stderr, wire.Ack{OK: true, Message: "no handoff written"}, nil)
 	}
 	svc, err := newService(*session)
 	if err != nil {
 		return report(stdout, stderr, nil, err)
 	}
+	if *scope == "turn" {
+		turns, err := svc.Snapshots.TurnSnapshots()
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		if len(turns) == 0 {
+			if defaultEntry {
+				*scope = "workspace"
+			} else {
+				return report(stdout, stderr, nil, fmt.Errorf("no turn snapshots yet: run the agent once, or use --scope workspace"))
+			}
+		}
+	}
+	if *headless && *action == "none" {
+		return report(stdout, stderr, wire.Ack{OK: true, Message: "no handoff written"}, nil)
+	}
 	if !*headless {
-		err := tui.Run(svc, *session, *scope, *handoff, *delivery, func(action string) error {
-			_, err := finishHandoff(svc, *scope, *handoff, action, *delivery)
-			return err
+		finished := ""
+		err := tui.Run(svc, svc.Session, *scope, *handoff, *delivery, func(a string) error {
+			finished = a
+			if *handoff != "" {
+				_, err := finishHandoff(svc, *scope, *handoff, a, *delivery)
+				return err
+			}
+			return nil
 		})
 		if err != nil {
 			return report(stdout, stderr, nil, err)
 		}
+		if *handoff == "" && finished == wire.ActionSend {
+			b, err := svc.BuildBundle(*scope)
+			if err != nil {
+				return report(stdout, stderr, nil, err)
+			}
+			ids := make([]string, 0, len(b.Comments))
+			for _, c := range b.Comments {
+				ids = append(ids, c.ID)
+			}
+			if err := svc.MarkSent(ids); err != nil {
+				return report(stdout, stderr, nil, err)
+			}
+			fmt.Fprint(stdout, b.Markdown)
+		}
 		return 0
+	}
+	if *handoff == "" {
+		return report(stdout, stderr, nil, usage("headless tui needs --handoff FILE"))
 	}
 	h, err := finishHandoff(svc, *scope, *handoff, *action, *delivery)
 	return report(stdout, stderr, h, err)
@@ -464,6 +549,22 @@ func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
 	return fs
 }
 
+func tuiHelpText() string {
+	return `review [--scope turn|session|workspace] [--session S] [--handoff FILE]
+
+Open the review cockpit. With no arguments it uses turn scope, falling back to
+workspace when no snapshots exist. --session defaults to the current Pi session
+or the most recent session with snapshots. --handoff is optional: with Pi the
+extension passes it; without it, pressing s prints the bundle markdown to stdout.
+
+Options:
+  --scope     turn | session | workspace (default turn)
+  --session   review session id
+  --handoff   write the handoff JSON atomically instead of printing markdown
+  --delivery  send | steer | followUp (default send)
+`
+}
+
 func helpText() string {
 	return `review — review agent-authored changes
 
@@ -477,7 +578,8 @@ Usage:
   review bundle     build --session S [--scope turn|session|workspace]
   review clean      [--session S]
   review rpc        --stdio
-  review tui        --scope turn|session|workspace --handoff FILE [--session S]
+  review            [--scope turn|session|workspace] [--session S] [--handoff FILE]
+  review tui        same flags as review; --help shows the short form
 
 Every non-interactive command writes one JSON document to stdout.
 Diagnostics go to stderr. Exit codes: 0 ok, 1 error, 2 usage.

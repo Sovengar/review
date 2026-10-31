@@ -205,6 +205,56 @@ func (m *Manager) WorkspaceSnapshots() ([]wire.Snapshot, error) {
 	return out, nil
 }
 
+// SessionsWithSnapshots lists the review sessions that own at least one ref.
+func SessionsWithSnapshots(repo *gitx.Repo) ([]string, error) {
+	refs, err := repo.ListRefs("refs/review/")
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, ref := range refs {
+		rest := strings.TrimPrefix(ref.Name, "refs/review/")
+		parts := strings.Split(rest, "/")
+		if len(parts) != 2 || !ValidSession(parts[0]) {
+			continue
+		}
+		if _, _, err := ParseLabel(parts[1]); err != nil {
+			continue
+		}
+		if !seen[parts[0]] {
+			seen[parts[0]] = true
+			out = append(out, parts[0])
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// MostRecentSession picks the session owning the highest snapshot label. Labels
+// are monotonic within a session, so this is the best available "most recent"
+// signal without wall-clock state in refs.
+func MostRecentSession(repo *gitx.Repo, sessions []string) string {
+	best, bestN := "", -1
+	for _, session := range sessions {
+		refs, err := repo.ListRefs("refs/review/" + session + "/")
+		if err != nil {
+			continue
+		}
+		for _, ref := range refs {
+			label := ref.Name[strings.LastIndex(ref.Name, "/")+1:]
+			_, n, err := ParseLabel(label)
+			if err != nil {
+				continue
+			}
+			if n > bestN || (n == bestN && session > best) {
+				best, bestN = session, n
+			}
+		}
+	}
+	return best
+}
+
 // ResolveScope maps a scope to two immutable refs.
 func (m *Manager) ResolveScope(scope string) (wire.Refs, error) {
 	switch scope {

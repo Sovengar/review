@@ -574,3 +574,33 @@ func TestPTYFileCommentBadgeInQueue(t *testing.T) {
 	p.write("q")
 	p.waitExit(5 * time.Second)
 }
+
+func TestPTYNoArgsOpensTurnScopeAndFallsBackToWorkspace(t *testing.T) {
+	bin := buildReview(t)
+	t.Run("turn", func(t *testing.T) {
+		dir := ptyRepo(t)
+		snap := exec.Command(bin, "snapshot", "--session", "ptyturn")
+		snap.Dir = dir
+		snap.Env = append(os.Environ(), "GOPROXY=off")
+		if out, err := snap.CombinedOutput(); err != nil {
+			t.Fatalf("snapshot: %v\n%s", err, out)
+		}
+		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyturn", "REVIEW_SESSION="}, bin)
+		p.waitFor(func(s string) bool {
+			f := latestFrame(s)
+			return strings.Contains(f, "scope=turn") && strings.Contains(f, "session=ptyturn") && len(frameLines(f)) == 30
+		}, 5*time.Second)
+		p.write("q")
+		p.waitExit(5 * time.Second)
+	})
+	t.Run("workspace fallback", func(t *testing.T) {
+		dir := ptyRepo(t)
+		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyfresh", "REVIEW_SESSION="}, bin)
+		p.waitFor(func(s string) bool {
+			f := latestFrame(s)
+			return strings.Contains(f, "scope=workspace") && len(frameLines(f)) == 30
+		}, 5*time.Second)
+		p.write("q")
+		p.waitExit(5 * time.Second)
+	})
+}

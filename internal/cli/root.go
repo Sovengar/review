@@ -480,6 +480,7 @@ Usage:
 
 Every non-interactive command writes one JSON document to stdout.
 Diagnostics go to stderr. Exit codes: 0 ok, 1 error, 2 usage.
+The cockpit is the only interactive surface; its handoff file is the Pi contract.
 `
 }
 

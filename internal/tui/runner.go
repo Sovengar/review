@@ -48,18 +48,32 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 		case 13, 10:
 			key = "enter"
 		case 27:
-			key = "esc"
+			// Arrow keys arrive as ESC [ A/B/C/D; consume the sequence and
+			// map the two vertical arrows to k/j. A lone ESC is cancel.
+			if next, err := r.Peek(1); err == nil && next[0] == '[' {
+				r.ReadByte()
+				code, err := r.ReadByte()
+				if err != nil {
+					return err
+				}
+				switch code {
+				case 'A':
+					key = "k"
+				case 'B':
+					key = "j"
+				default:
+					continue
+				}
+			} else {
+				key = "esc"
+			}
 		case 127, 8:
 			key = "backspace"
 		case 9:
 			key = "tab"
 		case 'j', 'k', 'c', 's', 'q', 'x':
 		default:
-			// Arrow keys arrive as ESC [ A/B/C/D; consume the sequence and
-			// map the two vertical arrows to j/k.
-			if b == 27 {
-				key = "esc"
-			} else if b < 32 {
+			if b < 32 {
 				continue
 			}
 		}

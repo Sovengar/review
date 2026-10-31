@@ -1,0 +1,133 @@
+# review
+
+`review` is a Unix-composed code-review tool for agent-authored changes. It
+captures immutable snapshots of the worktree in git refs, collects comments in
+`.review/`, and hands the resulting bundle to Pi as one structured user message.
+No forge, no remote, no commit, and no mutation of the user's index, worktree,
+HEAD or user refs.
+
+## Why snapshots
+
+A review can stay open while the agent keeps editing, so the live worktree is not
+a valid side of a diff. Every scope resolves to one or two immutable refs:
+
+| Scope | Diff |
+| --- | --- |
+| `turn` | previous turn snapshot → current turn snapshot |
+| `session` | first turn snapshot → current turn snapshot |
+| `workspace` | `HEAD` → a workspace snapshot captured when the scope opens |
+
+Opening `workspace` pays one snapshot; an already-open review keeps its ref even
+if the worktree moves. See
+[ADR 0001](docs/adr/0001-snapshot-refs-as-review-source-of-truth.md) for the
+discarded alternatives and the temp-index invariant.
+
+## Build and test
+
+```sh
+go build ./...
+go test ./...
+```
+
+No network is required at runtime. The core uses git plumbing; the cockpit uses
+the terminal only.
+
+## Core commands
+
+Every non-interactive command writes exactly one JSON document to stdout.
+Diagnostics go to stderr. Exit codes: `0` ok, `1` error, `2` usage.
+
+```sh
+review version
+review snapshot   [--session S] [--kind turn|workspace]
+review scope      <turn|session|workspace> [--session S]
+review tree       --at REF
+review file       PATH --at REF [--side new|old]
+review comment    add|list|update|delete ...
+review bundle     build --session S [--scope turn|session|workspace]
+review clean      [--session S]
+review rpc        --stdio
+review tui        --scope turn|session|workspace --handoff FILE [--session S]
+```
+
+Records carry an envelope `{v,type,id,ts}` plus their payload. Fields are
+append-only: unknown fields are ignored and preserved, and a breaking change
+ships as `v:2` next to `v:1`. `review rpc --stdio` speaks the same records as one
+JSON object per line.
+
+## Store and refs
+
+- Snapshots live in git: `refs/review/<session>/t<NNNNNN>` and
+  `refs/review/<session>/w<NNNNNN>`.
+- Durable state lives at the repo root: `.review/version`,
+  `sessions/<sid>/session.json`, `turns/`, `comments/<id>.json`,
+  `handoff.json`, and `lock`.
+- `.review/` is gitignored. `review clean` removes every ref under
+  `refs/review/`, workspace snapshots included, plus leaked private temp indexes;
+  no other ref is touched.
+- Comment writes are atomic and protected by `flock` for one operation at a time.
+  Git work happens outside the lock.
+
+## Cockpit
+
+The TUI is a pure projection of one `State` struct. It performs no git invocation
+and no store mutation logic; tree, file, comment, bundle and handoff operations go
+through the `review` service.
+
+Keys: `tab` focus · `j`/`k` move · `enter` open · `c` comment · `x` delete ·
+`s` send · `q`/`esc` cancel.
+
+Binary files and files above 1 MiB are listed with their kind and shown as a
+one-line message; they are never commentable.
+
+## Handoff contract
+
+`review tui --scope X --handoff FILE` writes `FILE` with tmp+rename as its last
+action. Absent or unparsable `FILE` means cancel.
+
+```json
+{
+  "v": 1,
+  "type": "handoff",
+  "action": "send | cancel",
+  "delivery": "send | steer | followUp",
+  "bundleId": "...",
+  "markdown": "...",
+  "comments": []
+}
+```
+
+The cockpit exits `0` when it ran, `1` on error. Cancel is an action, never an
+exit code. On `send`, the Pi extension delivers exactly one
+`sendUserMessage(markdown, { deliverAs })`; on `cancel` or a missing handoff it
+delivers nothing. Pending comments stay pending on cancel and on a crash.
+
+## Pi extension
+
+The extension is authored at `.pi/extensions/review-pi/` and loaded as a project
+extension when Pi runs in this repository. For use from other repositories,
+install it with a symlink (documented here, never created automatically):
+
+```sh
+ln -s /home/buble/dev/projects/review-tui/.pi/extensions/review-pi \
+  ~/.pi/agent/extensions/review-pi
+```
+
+`/review` opens the last turn, `/review session` opens the whole session, and
+`/review workspace` pins a workspace snapshot. Optional `steer` / `followUp`
+select the Pi delivery mode. The binary is `$REVIEW_BIN`, falling back to
+`review` on `PATH`.
+
+The extension snapshots on `agent_start` and `agent_settled`, suspends Pi's TUI
+with `tui.stop()` while the cockpit runs, restores it with `tui.start()`, and
+re-derives the session id from Pi's session file on every hook.
+
+## Smoke test
+
+```sh
+scripts/smoke.sh
+```
+
+It builds a temporary binary, creates a temporary git repository, captures
+snapshots, opens `turn`, comments, builds a bundle, cleans refs, and verifies no
+user ref moved.

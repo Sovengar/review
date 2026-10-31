@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"reviewcli.dev/review/internal/bundle"
 	"reviewcli.dev/review/internal/gitx"
 	"reviewcli.dev/review/internal/review"
 	"reviewcli.dev/review/internal/snapshot"
@@ -60,6 +61,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runFile(args[1:], stdout, stderr)
 	case "comment":
 		return runComment(args[1:], stdout, stderr)
+	case "bundle":
+		return runBundle(args[1:], stdout, stderr)
+	case "tui":
+		return runTUI(args[1:], stdout, stderr)
 	default:
 		err := fmt.Errorf("unknown command %q", cmd)
 		writeError(stdout, "usage", err.Error(), "")
@@ -192,6 +197,76 @@ func runFile(args []string, stdout, stderr io.Writer) int {
 	}
 	file, err := svc.OpenFile(*at, fs.Arg(0), *side)
 	return report(stdout, stderr, file, err)
+}
+
+func runBundle(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "build" {
+		return report(stdout, stderr, nil, usage("bundle needs build"))
+	}
+	fs := newFlagSet("bundle build", stderr)
+	session := addSessionFlag(fs, "default")
+	scope := fs.String("scope", "turn", "turn, session or workspace")
+	if err := fs.Parse(args[1:]); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	svc, err := newService(*session)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	b, err := svc.BuildBundle(*scope)
+	return report(stdout, stderr, b, err)
+}
+
+func runTUI(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("tui", stderr)
+	session := addSessionFlag(fs, "default")
+	scope := fs.String("scope", "turn", "turn, session or workspace")
+	handoff := fs.String("handoff", "", "handoff file path")
+	headless := fs.Bool("headless", false, "run without a terminal")
+	action := fs.String("action", "none", "headless action: send, cancel or none")
+	delivery := fs.String("delivery", wire.DeliverySend, "send, steer or followUp")
+	if err := fs.Parse(args); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	if *handoff == "" {
+		return report(stdout, stderr, nil, usage("tui needs --handoff FILE"))
+	}
+	if !*headless {
+		return report(stdout, stderr, nil, usage("interactive TUI is not wired yet; use --headless"))
+	}
+	if *action == "none" {
+		return report(stdout, stderr, wire.Ack{OK: true, Message: "no handoff written"}, nil)
+	}
+	svc, err := newService(*session)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	b, err := svc.BuildBundle(*scope)
+	if err != nil && *action == wire.ActionSend {
+		return report(stdout, stderr, nil, err)
+	}
+	if err != nil {
+		b = wire.Bundle{}
+	}
+	h, err := bundle.NewHandoff(*action, *delivery, b)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	if err := bundle.WriteHandoff(*handoff, h); err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	if h.Action == wire.ActionSend {
+		ids := make([]string, 0, len(b.Comments))
+		for _, c := range b.Comments {
+			ids = append(ids, c.ID)
+		}
+		if err := svc.MarkSent(ids); err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+	}
+	return report(stdout, stderr, h, nil)
 }
 
 func runComment(args []string, stdout, stderr io.Writer) int {

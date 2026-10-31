@@ -204,7 +204,7 @@ Phase: execution
 | Toggle a file between diff and full-file presentation | ✅ | 69012a9 |
 | Switch between unified, split and auto layouts | ✅ | ec8a761 |
 | Agent notes and replies | ✅ | f92ca85 |
-| Watch a workspace review | ✅ | T21SHA |
+| Watch a workspace review | ✅ | 6bee2a4 |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
 | List only changed files | ✅ | f93ad1d |
 | Selection loads the file automatically | ✅ | e9f978b |

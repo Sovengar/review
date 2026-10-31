@@ -177,23 +177,23 @@ per-comment resolution automation; retention policy beyond `review clean`; Windo
 
 ## Progress
 
-Phase: execution
+Phase: complete
 | Scenario (behavior.feature) | Status | Commit |
 | --- | --- | --- |
-| Capture a snapshot at a turn boundary | ✅ | |
-| Skip a snapshot when nothing changed | ✅ | |
-| Review the last turn | ✅ | |
-| Review the whole session | ✅ | |
-| Review the workspace at an immutable snapshot | ✅ | |
-| The worktree moves while a workspace review is open | ✅ | |
-| Comment on a hunk | ✅ | |
-| Comment on a line outside any diff | ✅ | |
-| A binary or oversized file is listed but not commentable | ✅ | |
-| A comment survives the agent editing the same region | ✅ | |
-| A comment that cannot be placed becomes stale | ✅ | |
-| Send the review to Pi | ✅ | |
-| Cancel the review | ✅ | |
-| A crashed or timed-out cockpit sends nothing | ✅ | |
-| Every core command is machine-readable | ⬜ | |
-| Prune review references | ✅ | |
-| The cockpit is a pure projection | ✅ | |
+| Capture a snapshot at a turn boundary | ✅ | 618e214 |
+| Skip a snapshot when nothing changed | ✅ | 618e214 |
+| Review the last turn | ✅ | fd5271d |
+| Review the whole session | ✅ | fd5271d |
+| Review the workspace at an immutable snapshot | ✅ | fd5271d |
+| The worktree moves while a workspace review is open | ✅ | fd5271d |
+| Comment on a hunk | ✅ | d33c3fb |
+| Comment on a line outside any diff | ✅ | d33c3fb |
+| A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
+| A comment survives the agent editing the same region | ✅ | d33c3fb |
+| A comment that cannot be placed becomes stale | ✅ | d33c3fb |
+| Send the review to Pi | ✅ | 813d5e0 |
+| Cancel the review | ✅ | 813d5e0 |
+| A crashed or timed-out cockpit sends nothing | ✅ | 813d5e0 |
+| Every core command is machine-readable | ✅ | 33d083d |
+| Prune review references | ✅ | 618e214 |
+| The cockpit is a pure projection | ✅ | acb68b1 |

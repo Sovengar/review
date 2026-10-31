@@ -172,9 +172,9 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		setup func(*Model)
 		keys  []string
 	}{
-		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "/", "n", "N", "v", "1", "2", "3", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "p", "O", "e", "E", "Q", "i", "/", "n", "N", "v", "1", "2", "3", "tab", "s", "q"}},
-		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "/", "n", "N", "v", "1", "2", "3", "tab", "s", "q"}},
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "/", "n", "N", "v", "a", "1", "2", "3", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "p", "O", "e", "E", "Q", "i", "/", "n", "N", "v", "a", "1", "2", "3", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "/", "n", "N", "v", "a", "1", "2", "3", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
 		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",
@@ -882,5 +882,97 @@ func TestLayoutSurvivesScopeSwitchWithinTheRun(t *testing.T) {
 	m.Update(KeyMsg{Key: "3"})
 	if m.State.Scope != "workspace" || m.State.Layout != "split" || effectiveLayout(m.State) != "split" {
 		t.Fatalf("layout did not survive scope switch: scope=%q layout=%q", m.State.Scope, m.State.Layout)
+	}
+}
+
+func agentNotesFixture(t *testing.T) (*fakeService, *Model) {
+	t.Helper()
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{
+			Header: "@@ -1,4 +1,4 @@", NewStart: 1, Fingerprint: "a", Lines: []wire.DiffLine{
+				{Kind: "context", OldLine: 1, NewLine: 1, Text: "one"},
+				{Kind: "context", OldLine: 2, NewLine: 2, Text: "two"},
+				{Kind: "context", OldLine: 3, NewLine: 3, Text: "three"},
+			},
+		}}}},
+		Comments: []wire.Comment{
+			{ID: "u", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 1, EndLine: 1, Body: "user-root", Author: wire.AuthorUser, State: wire.StatePending},
+			{ID: "a", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 2, EndLine: 2, Body: "agent-note", Author: wire.AuthorAgent, State: wire.StatePending},
+			{ID: "r", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 1, EndLine: 1, Body: "user-reply", Author: wire.AuthorUser, ParentID: "u", State: wire.StatePending},
+		},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{"a.txt": {Path: "a.txt", Lines: []wire.FileLine{
+		{N: 1, Text: "one"}, {N: 2, Text: "two"}, {N: 3, Text: "three"}, {N: 4, Text: "four"},
+	}}}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.State.Width, m.State.Height = 140, 32
+	m.State.Focus = PaneQueue
+	return svc, m
+}
+
+func TestAgentNotesHiddenByDefaultAndToggledWithA(t *testing.T) {
+	_, m := agentNotesFixture(t)
+	frame := Render(m.State)
+	if strings.Contains(frame, "agent-note") {
+		t.Fatalf("agent note visible by default:\n%s", frame)
+	}
+	if !strings.Contains(frame, "user-root") || !strings.Contains(frame, "user-reply") {
+		t.Fatalf("user comments missing:\n%s", frame)
+	}
+	if !strings.Contains(frame, "queue 2 · agent 1") {
+		t.Fatalf("queue author counts missing:\n%s", frame)
+	}
+	if !strings.Contains(frame, "a notes: hidden") {
+		t.Fatalf("keybind bar does not reflect hidden agent notes:\n%s", frame)
+	}
+	m.Update(KeyMsg{Key: "a"})
+	frame = Render(m.State)
+	if !strings.Contains(frame, "agent-note") || !strings.Contains(frame, "a notes: shown") {
+		t.Fatalf("agent note not shown after a:\n%s", frame)
+	}
+	if !strings.Contains(frame, "◆ agent") {
+		t.Fatalf("agent marker missing:\n%s", frame)
+	}
+	m.Update(KeyMsg{Key: "a"})
+	if strings.Contains(Render(m.State), "agent-note") {
+		t.Fatal("agent note still visible after hiding again")
+	}
+}
+
+func TestQueueGroupsRepliesUnderTheirParent(t *testing.T) {
+	_, m := agentNotesFixture(t)
+	m.State.AgentNotes = true
+	frame := stripANSIForLog(Render(m.State))
+	iRoot := strings.Index(frame, "user-root")
+	iReply := strings.Index(frame, "user-reply")
+	iAgent := strings.Index(frame, "agent-note")
+	if !(iRoot >= 0 && iRoot < iReply && iReply < iAgent) {
+		t.Fatalf("queue not grouped root -> reply -> next root:\n%s", frame)
+	}
+	for _, line := range strings.Split(frame, "\n") {
+		if strings.Contains(line, "user-reply") && !strings.Contains(line, "↳") {
+			t.Fatalf("reply is not indented under its parent: %q", line)
+		}
+	}
+}
+
+func TestAgentCommentNavigationSkipsHiddenNotes(t *testing.T) {
+	_, m := agentNotesFixture(t)
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.QueueCursor != 0 {
+		t.Fatalf("first visible comment index=%d", m.State.QueueCursor)
+	}
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.QueueCursor != 1 || !strings.Contains(m.State.Message, "2/2") {
+		t.Fatalf("navigation did not skip the hidden agent note: cursor=%d msg=%q", m.State.QueueCursor, m.State.Message)
+	}
+	m.Update(KeyMsg{Key: "a"})
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.QueueCursor != 2 || !strings.Contains(m.State.Message, "3/3") {
+		t.Fatalf("shown agent note not navigable: cursor=%d msg=%q", m.State.QueueCursor, m.State.Message)
 	}
 }

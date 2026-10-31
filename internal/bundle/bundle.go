@@ -17,24 +17,24 @@ import (
 	"reviewcli.dev/review/internal/wire"
 )
 
-func Build(scope string, refs wire.Refs, comments []wire.Comment) wire.Bundle {
-	comments = append([]wire.Comment(nil), comments...)
-	rank := func(c wire.Comment) int {
-		switch c.Scope {
-		case wire.ScopeFile:
-			return 0
-		case wire.ScopeHunk:
-			return 1
-		default:
-			return 2
-		}
+func commentRank(c wire.Comment) int {
+	switch c.Scope {
+	case wire.ScopeFile:
+		return 0
+	case wire.ScopeHunk:
+		return 1
+	default:
+		return 2
 	}
+}
+
+func sortComments(comments []wire.Comment) {
 	sort.SliceStable(comments, func(i, j int) bool {
 		if comments[i].Path != comments[j].Path {
 			return comments[i].Path < comments[j].Path
 		}
-		if rank(comments[i]) != rank(comments[j]) {
-			return rank(comments[i]) < rank(comments[j])
+		if commentRank(comments[i]) != commentRank(comments[j]) {
+			return commentRank(comments[i]) < commentRank(comments[j])
 		}
 		if comments[i].HunkFingerprint != comments[j].HunkFingerprint {
 			return comments[i].HunkFingerprint < comments[j].HunkFingerprint
@@ -44,6 +44,11 @@ func Build(scope string, refs wire.Refs, comments []wire.Comment) wire.Bundle {
 		}
 		return comments[i].ID < comments[j].ID
 	})
+}
+
+func Build(scope string, refs wire.Refs, comments []wire.Comment) wire.Bundle {
+	comments = append([]wire.Comment(nil), comments...)
+	sortComments(comments)
 	md := Markdown(scope, refs, comments)
 	sum := sha256.Sum256([]byte(scope + "\x00" + refs.From + "\x00" + refs.To + "\x00" + md))
 	if comments == nil {
@@ -58,7 +63,16 @@ func Build(scope string, refs wire.Refs, comments []wire.Comment) wire.Bundle {
 	}
 }
 
+func authorOf(c wire.Comment) string {
+	if c.Author == "" {
+		return wire.AuthorUser
+	}
+	return c.Author
+}
+
 func Markdown(scope string, refs wire.Refs, comments []wire.Comment) string {
+	comments = append([]wire.Comment(nil), comments...)
+	sortComments(comments)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Review bundle: %s\n\n", scope)
 	fmt.Fprintf(&b, "Refs: `%s` → `%s`\n\n", refs.From, refs.To)
@@ -66,23 +80,83 @@ func Markdown(scope string, refs wire.Refs, comments []wire.Comment) string {
 		b.WriteString("No comments.\n")
 		return b.String()
 	}
-	currentPath := ""
+
+	byID := make(map[string]wire.Comment, len(comments))
+	children := make(map[string][]wire.Comment)
 	for _, c := range comments {
-		if c.Path != currentPath {
-			if currentPath != "" {
-				b.WriteString("\n")
+		byID[c.ID] = c
+	}
+	for _, c := range comments {
+		if c.ParentID != "" {
+			if _, ok := byID[c.ParentID]; ok {
+				children[c.ParentID] = append(children[c.ParentID], c)
+				continue
 			}
-			fmt.Fprintf(&b, "## %s\n\n", c.Path)
-			currentPath = c.Path
 		}
-		switch c.Scope {
-		case wire.ScopeFile:
-			b.WriteString("### file comment (scope: file)\n\n")
-		case wire.ScopeHunk:
-			fmt.Fprintf(&b, "### hunk `%s` (scope: hunk)\n\n", c.HunkFingerprint)
-		default:
-			fmt.Fprintf(&b, "### line %d-%d (scope: line, %s)\n\n", c.StartLine, c.EndLine, c.Side)
+	}
+	rootOf := func(c wire.Comment) wire.Comment {
+		seen := map[string]bool{}
+		for c.ParentID != "" && !seen[c.ParentID] {
+			seen[c.ParentID] = true
+			parent, ok := byID[c.ParentID]
+			if !ok {
+				break
+			}
+			c = parent
 		}
+		return c
+	}
+
+	var userRoots, agentRoots []wire.Comment
+	for _, c := range comments {
+		if c.ParentID != "" {
+			if _, ok := byID[c.ParentID]; ok {
+				continue
+			}
+		}
+		root := rootOf(c)
+		if authorOf(root) == wire.AuthorAgent {
+			agentRoots = append(agentRoots, root)
+		} else {
+			userRoots = append(userRoots, root)
+		}
+	}
+	// De-duplicate roots while preserving the sorted order.
+	dedupe := func(in []wire.Comment) []wire.Comment {
+		seen := map[string]bool{}
+		out := make([]wire.Comment, 0, len(in))
+		for _, c := range in {
+			key := c.ID
+			if key == "" {
+				key = c.Path + "\x00" + c.HunkFingerprint + "\x00" + fmt.Sprint(c.StartLine) + "\x00" + c.Body
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, c)
+		}
+		return out
+	}
+	userRoots, agentRoots = dedupe(userRoots), dedupe(agentRoots)
+
+	var render func(c wire.Comment, depth int)
+	render = func(c wire.Comment, depth int) {
+		c.Author = authorOf(c)
+		prefix := strings.Repeat("#", minInt(3+depth, 6))
+		if depth == 0 {
+			switch c.Scope {
+			case wire.ScopeFile:
+				fmt.Fprintf(&b, "%s file comment (scope: file)\n\n", prefix)
+			case wire.ScopeHunk:
+				fmt.Fprintf(&b, "%s hunk `%s` (scope: hunk)\n\n", prefix, c.HunkFingerprint)
+			default:
+				fmt.Fprintf(&b, "%s line %d-%d (scope: line, %s)\n\n", prefix, c.StartLine, c.EndLine, c.Side)
+			}
+		} else {
+			fmt.Fprintf(&b, "%s ↳ reply\n\n", prefix)
+		}
+		fmt.Fprintf(&b, "Author: **%s**\n\n", c.Author)
 		if c.State == wire.StateStale {
 			b.WriteString("*stale anchor — original location shown*\n\n")
 		}
@@ -91,8 +165,40 @@ func Markdown(scope string, refs wire.Refs, comments []wire.Comment) string {
 		}
 		b.WriteString(c.Body)
 		b.WriteString("\n\n")
+		for _, child := range children[c.ID] {
+			render(child, depth+1)
+		}
+	}
+
+	writeRoots := func(roots []wire.Comment) {
+		currentPath := ""
+		for _, root := range roots {
+			if root.Path != currentPath {
+				if currentPath != "" {
+					b.WriteString("\n")
+				}
+				fmt.Fprintf(&b, "## %s\n\n", root.Path)
+				currentPath = root.Path
+			}
+			render(root, 0)
+		}
+	}
+	writeRoots(userRoots)
+	if len(agentRoots) > 0 {
+		if len(userRoots) > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("## Agent notes\n\n")
+		writeRoots(agentRoots)
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n"
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func NewHandoff(action, delivery string, b wire.Bundle) (wire.Handoff, error) {

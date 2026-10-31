@@ -112,9 +112,21 @@ func (s *Store) SaveTurn(session string, n int, rec wire.Snapshot) error {
 	})
 }
 
+func normalizeAuthor(a string) string {
+	if a == "" {
+		return wire.AuthorUser
+	}
+	return a
+}
+
 func validComment(c wire.Comment) error {
 	if c.Body == "" {
 		return errors.New("comment body must not be empty")
+	}
+	switch normalizeAuthor(c.Author) {
+	case wire.AuthorUser, wire.AuthorAgent:
+	default:
+		return fmt.Errorf("invalid comment author %q", c.Author)
 	}
 	if c.Session == "" || c.Path == "" {
 		return errors.New("comment needs session and path")
@@ -138,6 +150,7 @@ func validComment(c wire.Comment) error {
 }
 
 func (s *Store) SaveComment(c wire.Comment) (wire.Comment, error) {
+	c.Author = normalizeAuthor(c.Author)
 	if c.ID == "" {
 		c.ID = wire.NewID()
 	}
@@ -202,6 +215,7 @@ func (s *Store) ListComments(session string) ([]wire.Comment, error) {
 				// field existed are line comments.
 				c.Scope = wire.ScopeLine
 			}
+			c.Author = normalizeAuthor(c.Author)
 			if session == "" || c.Session == session {
 				out = append(out, c)
 			}

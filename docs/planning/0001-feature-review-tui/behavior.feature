@@ -96,6 +96,18 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Agent notes and replies
+    Given comment records may carry an author and a parent id
+    Then an absent author reads as user and an absent parent means no reply
+    When the reviewer adds a comment with --author agent
+    Then it is stored as an agent note and included in the agent bundle section
+    When the reviewer adds a reply with --parent
+    Then it must reference an existing comment in the same session and scope
+    And it inherits the parent path and scope unless it sets its own line range
+    And the TUI hides agent notes by default and toggles them with a
+    And replies render indented under their parent in the queue and as a nested inline marker
+    And the queue title shows user and agent counts separately
+
   Scenario: Switch between unified, split and auto layouts
     Given the cockpit is showing a diff
     When the reviewer presses v

@@ -53,6 +53,7 @@ type State struct {
 	InfoLine      bool
 	Presentation  string
 	Layout        string
+	AgentNotes    bool
 
 	SearchEditing bool
 	SearchActive  bool
@@ -185,6 +186,14 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.togglePresentation()
 	case "v":
 		m.cycleLayout()
+	case "a":
+		m.State.AgentNotes = !m.State.AgentNotes
+		if m.State.AgentNotes {
+			m.State.Message = "agent notes: shown"
+		} else {
+			m.State.Message = "agent notes: hidden"
+		}
+		m.clampQueueCursor()
 	case "1":
 		m.switchScope("turn")
 	case "2":
@@ -244,8 +253,10 @@ func (m *Model) Update(msg KeyMsg) bool {
 	case "[":
 		m.gotoComment(-1)
 	case "x", "delete":
-		if m.State.Focus == PaneQueue && len(m.State.Comments) > 0 {
-			c := m.State.Comments[m.State.QueueCursor]
+		if m.State.Focus == PaneQueue && len(queueComments(m.State)) > 0 {
+			comments := orderedComments(m.State)
+			idx := clamp(m.State.QueueCursor, 0, len(comments)-1)
+			c := comments[idx]
 			if err := m.Service.DeleteComment(c.ID); err != nil {
 				m.State.Message = err.Error()
 			} else {
@@ -385,8 +396,84 @@ func (m *Model) togglePane(p Pane) {
 	}
 }
 
+func isAgentComment(c wire.Comment) bool { return c.Author == wire.AuthorAgent }
+
+func commentVisible(s State, c wire.Comment) bool {
+	return s.AgentNotes || !isAgentComment(c)
+}
+
+type queuedComment struct {
+	c     wire.Comment
+	depth int
+}
+
+// queueComments returns the visible comments in thread order: roots in their
+// original order, each reply directly under the comment it answers.
+func queueComments(s State) []queuedComment {
+	visible := make([]wire.Comment, 0, len(s.Comments))
+	byID := make(map[string]wire.Comment, len(s.Comments))
+	for _, c := range s.Comments {
+		if !commentVisible(s, c) {
+			continue
+		}
+		visible = append(visible, c)
+		byID[c.ID] = c
+	}
+	children := make(map[string][]wire.Comment)
+	var roots []wire.Comment
+	for _, c := range visible {
+		if c.ParentID != "" {
+			if _, ok := byID[c.ParentID]; ok {
+				children[c.ParentID] = append(children[c.ParentID], c)
+				continue
+			}
+		}
+		roots = append(roots, c)
+	}
+	var out []queuedComment
+	seen := map[string]bool{}
+	var add func(c wire.Comment, depth int)
+	add = func(c wire.Comment, depth int) {
+		if c.ID != "" && seen[c.ID] {
+			return
+		}
+		if c.ID != "" {
+			seen[c.ID] = true
+		}
+		out = append(out, queuedComment{c: c, depth: depth})
+		for _, child := range children[c.ID] {
+			add(child, depth+1)
+		}
+	}
+	for _, root := range roots {
+		add(root, 0)
+	}
+	return out
+}
+
+func orderedComments(s State) []wire.Comment {
+	entries := queueComments(s)
+	out := make([]wire.Comment, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.c)
+	}
+	return out
+}
+
+func (m *Model) clampQueueCursor() {
+	n := len(queueComments(m.State))
+	if n == 0 {
+		m.State.QueueCursor = 0
+		return
+	}
+	if m.State.QueueCursor >= n {
+		m.State.QueueCursor = n - 1
+	}
+}
+
 func (m *Model) gotoComment(d int) {
-	n := len(m.State.Comments)
+	comments := orderedComments(m.State)
+	n := len(comments)
 	if n == 0 {
 		m.State.Message = "no comments"
 		return
@@ -401,7 +488,7 @@ func (m *Model) gotoComment(d int) {
 	}
 	m.commentNav = true
 	m.State.QueueCursor = next
-	c := m.State.Comments[next]
+	c := comments[next]
 	for i, f := range m.State.View.Files {
 		if f.Path != c.Path {
 			continue
@@ -904,7 +991,5 @@ func (m *Model) reloadComments() {
 	sort.SliceStable(view.Files, func(i, j int) bool { return view.Files[i].Path < view.Files[j].Path })
 	m.State.View = view
 	m.State.Comments = view.Comments
-	if m.State.QueueCursor >= len(m.State.Comments) {
-		m.State.QueueCursor = maxInt(0, len(m.State.Comments)-1)
-	}
+	m.clampQueueCursor()
 }

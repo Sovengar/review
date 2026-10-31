@@ -209,16 +209,23 @@ func layoutSegment(s State) string {
 	return s.Layout
 }
 
+func notesSegment(s State) string {
+	if s.AgentNotes {
+		return "shown"
+	}
+	return "hidden"
+}
+
 func keybindText(s State) string {
 	switch {
 	case s.Editor:
 		return "enter save · esc cancel · ctrl-j newline"
 	case s.Focus == PaneFiles:
-		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · j/k move · {/} file · enter open · e hide · E content · Q queue · i info · / n/N search · v layout · tab focus · s send · q quit"
+		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · a notes: " + notesSegment(s) + " · j/k move · {/} file · enter open · e hide · E content · Q queue · i info · / n/N search · v layout · tab focus · s send · q quit"
 	case s.Focus == PaneQueue:
-		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · v layout · tab focus · s send · q quit"
+		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · a notes: " + notesSegment(s) + " · j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · v layout · tab focus · s send · q quit"
 	default:
-		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · p presentation · O editor · e/E/Q panes · i info · / n/N search · v layout · tab focus · s send · q quit"
+		return "layout: " + layoutSegment(s) + " · scope " + scopeSegment(s) + " · a notes: " + notesSegment(s) + " · j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · p presentation · O editor · e/E/Q panes · i info · / n/N search · v layout · tab focus · s send · q quit"
 	}
 }
 
@@ -436,13 +443,14 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if innerH < 1 {
 		innerH = 1
 	}
+	visible := orderedComments(s)
 	commentCount := 0
-	for _, c := range s.Comments {
+	for _, c := range visible {
 		if c.Path == s.File.Path {
 			commentCount++
 		}
 	}
-	paneTitle := fmt.Sprintf("Total comments %d · this file %d", len(s.Comments), commentCount)
+	paneTitle := fmt.Sprintf("Total comments %d · this file %d", len(visible), commentCount)
 	if s.LoadError != "" {
 		return paneBoxTitle([]string{
 			t.bold(cFile).Render("file  " + s.File.Path),
@@ -881,12 +889,28 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 	return out
 }
 
+func queueTitle(s State) string {
+	user, agent := 0, 0
+	for _, c := range s.Comments {
+		if isAgentComment(c) {
+			agent++
+		} else {
+			user++
+		}
+	}
+	if agent > 0 {
+		return fmt.Sprintf("queue %d · agent %d", user, agent)
+	}
+	return fmt.Sprintf("queue (%d)", user)
+}
+
 func renderQueuePane(s State, w, h int, t theme) []string {
 	innerH := h - 2
 	if innerH < 1 {
 		innerH = 1
 	}
-	content := []string{t.bold(cQueue).Render(fmt.Sprintf("queue (%d)", len(s.Comments)))}
+	entries := queueComments(s)
+	content := []string{t.bold(cQueue).Render(queueTitle(s))}
 	visible := innerH - 1
 	scroll := 0
 	if visible > 0 {
@@ -895,14 +919,15 @@ func renderQueuePane(s State, w, h int, t theme) []string {
 	if scroll < 0 {
 		scroll = 0
 	}
-	if max := len(s.Comments) - visible; max > 0 && scroll > max {
+	if max := len(entries) - visible; max > 0 && scroll > max {
 		scroll = max
 	}
-	if len(s.Comments) == 0 {
+	if len(entries) == 0 {
 		content = append(content, t.fg(cDim).Render("(no comments)"))
 	}
-	for i := scroll; i < len(s.Comments) && len(content) < innerH; i++ {
-		c := s.Comments[i]
+	for i := scroll; i < len(entries) && len(content) < innerH; i++ {
+		e := entries[i]
+		c := e.c
 		cursor := "  "
 		if i == s.QueueCursor {
 			cursor = t.fg(cMarker).Render("▸ ")
@@ -915,6 +940,9 @@ func renderQueuePane(s State, w, h int, t theme) []string {
 		case "sent", "resolved":
 			color = cSent
 		}
+		if isAgentComment(c) {
+			color = cAgent
+		}
 		scope := c.Scope
 		if scope == "" {
 			scope = wire.ScopeLine
@@ -923,8 +951,16 @@ func renderQueuePane(s State, w, h int, t theme) []string {
 		if scope == wire.ScopeFile {
 			loc = c.Path
 		}
-		line := cursor + t.fg(color).Render(badge) + t.fg(cDim).Render(" ["+scope+"] ") +
+		indent := strings.Repeat("  ", e.depth)
+		reply := ""
+		if e.depth > 0 {
+			reply = "↳ "
+		}
+		line := cursor + indent + reply + t.fg(color).Render(badge) + t.fg(cDim).Render(" ["+scope+"] ") +
 			t.fg(cText).Render(loc)
+		if c.Author == wire.AuthorAgent {
+			line += t.fg(cAgent).Render(" ◆ agent")
+		}
 		if c.Body != "" {
 			line += t.fg(cDim).Render(" " + c.Body)
 		}
@@ -1002,18 +1038,22 @@ func matchesComment(c wire.Comment, path string, line int, side string) bool {
 
 func inlineComments(s State, path string, line int, side string, t theme) string {
 	var out string
-	for _, c := range s.Comments {
+	for _, c := range orderedComments(s) {
 		if !matchesComment(c, path, line, side) {
 			continue
 		}
-		out += "  " + commentBadge(c, t)
+		badge := commentBadge(c, t)
+		if c.ParentID != "" {
+			badge = t.fg(cDim).Render("↳ ") + badge
+		}
+		out += "  " + badge
 	}
 	return out
 }
 
 func hunkComments(s State, path, fingerprint string) []wire.Comment {
 	var out []wire.Comment
-	for _, c := range s.Comments {
+	for _, c := range orderedComments(s) {
 		if c.Path == path && commentScope(c) == wire.ScopeHunk && c.HunkFingerprint == fingerprint {
 			out = append(out, c)
 		}
@@ -1023,7 +1063,7 @@ func hunkComments(s State, path, fingerprint string) []wire.Comment {
 
 func fileComments(s State, path string) []wire.Comment {
 	var out []wire.Comment
-	for _, c := range s.Comments {
+	for _, c := range orderedComments(s) {
 		if c.Path == path && commentScope(c) == wire.ScopeFile {
 			out = append(out, c)
 		}
@@ -1035,6 +1075,8 @@ func commentBadge(c wire.Comment, t theme) string {
 	marker, color := "▐", cPending
 	if c.State == wire.StateStale {
 		marker, color = "⚠", cStale
+	} else if isAgentComment(c) {
+		marker, color = "◆", cAgent
 	}
 	body := c.Body
 	if i := strings.IndexByte(body, '\n'); i >= 0 {

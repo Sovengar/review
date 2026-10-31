@@ -462,6 +462,8 @@ func runComment(args []string, stdout, stderr io.Writer) int {
 		start := fs.Int("start", 0, "start line")
 		end := fs.Int("end", 0, "end line")
 		body := fs.String("body", "", "comment body")
+		author := fs.String("author", wire.AuthorUser, "user or agent")
+		parent := fs.String("parent", "", "parent comment id for a reply")
 		fp := fs.String("hunk-fingerprint", "", "hunk fingerprint")
 		before := fs.String("context-before", "", "context before")
 		selected := fs.String("selected-text", "", "selected text")
@@ -478,12 +480,16 @@ func runComment(args []string, stdout, stderr io.Writer) int {
 			Path: *path, Side: *side, Scope: *scope, StartLine: *start, EndLine: *end,
 			SnapshotRef: *ref, HunkFingerprint: *fp, ContextBefore: *before,
 			SelectedText: *selected, ContextAfter: *after, Body: *body,
+			Author: *author, ParentID: *parent,
 		})
 		return report(stdout, stderr, c, err)
 	case "list":
 		fs := newFlagSet("comment list", stderr)
 		session := addSessionFlag(fs, "default")
 		at := fs.String("at", "", "ref used to project stale comments")
+		author := fs.String("author", "", "filter by user or agent")
+		scopeFilter := fs.String("scope", "", "filter by line, hunk or file")
+		_ = fs.Bool("json", false, "machine-readable output (always on)")
 		if err := fs.Parse(args); err != nil {
 			writeError(stdout, "usage", err.Error(), "")
 			return 2
@@ -505,6 +511,27 @@ func runComment(args []string, stdout, stderr io.Writer) int {
 		comments, err := svc.ListComments(ref)
 		if err != nil {
 			return report(stdout, stderr, nil, err)
+		}
+		if *author != "" || *scopeFilter != "" {
+			filtered := make([]wire.Comment, 0, len(comments))
+			for _, c := range comments {
+				a := c.Author
+				if a == "" {
+					a = wire.AuthorUser
+				}
+				sc := c.Scope
+				if sc == "" {
+					sc = wire.ScopeLine
+				}
+				if *author != "" && a != *author {
+					continue
+				}
+				if *scopeFilter != "" && sc != *scopeFilter {
+					continue
+				}
+				filtered = append(filtered, c)
+			}
+			comments = filtered
 		}
 		return report(stdout, stderr, wire.Ack{OK: true, Message: fmt.Sprintf("%d comments", len(comments)), Comments: comments}, nil)
 	case "update":
@@ -649,6 +676,7 @@ Cockpit keys:
   /              search the scope; enter jumps, n/N move, esc clears
   [ / ]          previous/next comment
   enter          open the selected file (selection loads automatically)
+  a              toggle agent notes (hidden by default)
   p              toggle the current file between diff and full-file view
   v              cycle the layout unified -> split -> auto
   c              comment on the line, or on the hunk header under the cursor

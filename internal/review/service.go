@@ -96,6 +96,8 @@ func (s *Service) OpenFile(ref, path, side string) (wire.File, error) {
 type CommentInput struct {
 	ID              string
 	Session         string
+	Author          string
+	ParentID        string
 	Path            string
 	Side            string
 	Scope           string
@@ -117,6 +119,47 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 	session := in.Session
 	if session == "" {
 		session = s.Session
+	}
+	if in.Author == "" {
+		in.Author = wire.AuthorUser
+	}
+	if in.Author != wire.AuthorUser && in.Author != wire.AuthorAgent {
+		return wire.Comment{}, fmt.Errorf("invalid comment author %q", in.Author)
+	}
+	if in.ParentID != "" {
+		parent, err := s.Store.GetComment(in.ParentID)
+		if err != nil {
+			return wire.Comment{}, fmt.Errorf("reply parent %q: %w", in.ParentID, err)
+		}
+		if parent.Session != session {
+			return wire.Comment{}, fmt.Errorf("reply parent %q belongs to another session", in.ParentID)
+		}
+		parentScope := parent.Scope
+		if parentScope == "" {
+			parentScope = wire.ScopeLine
+		}
+		if in.Scope != "" && in.Scope != parentScope {
+			return wire.Comment{}, fmt.Errorf("reply scope %q does not match parent scope %q", in.Scope, parentScope)
+		}
+		in.Scope = parentScope
+		if in.Path == "" {
+			in.Path = parent.Path
+		}
+		if in.Side == "" {
+			in.Side = parent.Side
+		}
+		if in.SnapshotRef == "" {
+			in.SnapshotRef = parent.SnapshotRef
+		}
+		if in.HunkFingerprint == "" {
+			in.HunkFingerprint = parent.HunkFingerprint
+		}
+		if in.StartLine == 0 && in.EndLine == 0 && parentScope != wire.ScopeFile {
+			in.StartLine, in.EndLine = parent.StartLine, parent.EndLine
+		}
+		if parentScope == wire.ScopeFile {
+			in.StartLine, in.EndLine = 0, 0
+		}
 	}
 	side := in.Side
 	if side == "" {
@@ -153,7 +196,8 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 	}
 	if scope == wire.ScopeFile {
 		return s.Store.SaveComment(wire.Comment{
-			ID: in.ID, Session: session, Path: in.Path, Side: side,
+			ID: in.ID, Session: session, Author: in.Author, ParentID: in.ParentID,
+			Path: in.Path, Side: side,
 			Scope: wire.ScopeFile, SnapshotRef: in.SnapshotRef,
 			Body: in.Body, State: in.State,
 		})
@@ -189,6 +233,8 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 	c := wire.Comment{
 		ID:              in.ID,
 		Session:         session,
+		Author:          in.Author,
+		ParentID:        in.ParentID,
 		Path:            in.Path,
 		Side:            side,
 		Scope:           scope,

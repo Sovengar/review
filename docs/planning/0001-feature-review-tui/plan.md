@@ -200,7 +200,8 @@ Phase: execution
 | Navigate between comments | ✅ | 29a3043 |
 | Search the scope | ✅ | 0f7200e |
 | Toggle a file between diff and full-file presentation | ✅ | 69012a9 |
-| Switch between unified, split and auto layouts | ✅ | T17SHA |
+| Switch between unified, split and auto layouts | ✅ | ec8a761 |
+| Agent notes and replies | ✅ | T20SHA |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
 | List only changed files | ✅ | f93ad1d |
 | Selection loads the file automatically | ✅ | e9f978b |

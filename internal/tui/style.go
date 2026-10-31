@@ -31,6 +31,7 @@ const (
 	cError   = "203"
 	cFile    = "117"
 	cMarker  = "212"
+	cAgent   = "141"
 )
 
 func (t theme) style(fg string, bold bool) lipgloss.Style {

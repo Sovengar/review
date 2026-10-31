@@ -129,6 +129,9 @@ const (
 	ScopeLine = "line"
 	ScopeHunk = "hunk"
 	ScopeFile = "file"
+
+	AuthorUser  = "user"
+	AuthorAgent = "agent"
 )
 
 type Comment struct {
@@ -146,6 +149,8 @@ type Comment struct {
 	SelectedText    string `json:"selectedText"`
 	ContextAfter    string `json:"contextAfter"`
 	Body            string `json:"body"`
+	Author          string `json:"author,omitempty"`
+	ParentID        string `json:"parentId,omitempty"`
 	State           string `json:"state"`
 	CreatedAt       string `json:"createdAt"`
 }

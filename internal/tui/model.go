@@ -411,6 +411,31 @@ func (m *Model) openPath(path string) error {
 	return nil
 }
 
+// EditorTarget validates that the current file/line can be handed to the
+// editor. Deleted, binary and oversized files are rejected in the footer.
+func (m *Model) EditorTarget() (string, int, error) {
+	if m.State.File.Path == "" {
+		return "", 0, fmt.Errorf("open a file first")
+	}
+	if m.State.LoadError != "" {
+		return "", 0, fmt.Errorf("file is not loaded: %s", m.State.LoadError)
+	}
+	if m.State.File.Binary {
+		return "", 0, fmt.Errorf("binary file cannot be opened in the editor")
+	}
+	if m.State.File.TooLarge {
+		return "", 0, fmt.Errorf("file larger than 1 MiB cannot be opened in the editor")
+	}
+	if d, ok := findDiff(m.State.View, m.State.File.Path); ok && d.Status == "deleted" {
+		return "", 0, fmt.Errorf("deleted file does not exist at the current ref")
+	}
+	line := m.State.LineCursor + 1
+	if line < 1 {
+		line = 1
+	}
+	return m.State.File.Path, line, nil
+}
+
 func (m *Model) beginComment(scope string) error {
 	if m.State.File.Path == "" {
 		return fmt.Errorf("open a file first")

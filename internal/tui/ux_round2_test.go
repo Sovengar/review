@@ -281,3 +281,41 @@ func TestContextSensitiveCommentScopes(t *testing.T) {
 		t.Fatalf("file comment input=%+v", svc.added)
 	}
 }
+
+func TestEditorTargetRejectsDeletedBinaryAndOversizedFiles(t *testing.T) {
+	view := wire.View{Refs: wire.Refs{From: "base", To: "head"}, Files: []wire.FileDiff{
+		{Path: "ok.txt", Status: "modified"},
+		{Path: "gone.txt", Status: "deleted"},
+		{Path: "bin.dat", Status: "modified", Binary: true},
+		{Path: "big.txt", Status: "modified", TooLarge: true},
+	}}
+	svc := &fakeService{view: view, files: map[string]wire.File{
+		"ok.txt":   {Path: "ok.txt", Lines: []wire.FileLine{{N: 1, Text: "x"}, {N: 2, Text: "y"}}},
+		"gone.txt": {Path: "gone.txt", Lines: []wire.FileLine{{N: 1, Text: "x"}}},
+		"bin.dat":  {Path: "bin.dat", Binary: true},
+		"big.txt":  {Path: "big.txt", TooLarge: true},
+	}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.openPath("ok.txt"); err != nil {
+		t.Fatal(err)
+	}
+	m.State.LineCursor = 1
+	if path, line, err := m.EditorTarget(); err != nil || path != "ok.txt" || line != 2 {
+		t.Fatalf("ok target=%q,%d,%v", path, line, err)
+	}
+	cases := []struct{ path, want string }{
+		{"gone.txt", "deleted"},
+		{"bin.dat", "binary"},
+		{"big.txt", "1 MiB"},
+	}
+	for _, tc := range cases {
+		m.State.File = svc.files[tc.path]
+		m.State.File.Path = tc.path
+		if _, _, err := m.EditorTarget(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s editor target err=%v", tc.path, err)
+		}
+	}
+}

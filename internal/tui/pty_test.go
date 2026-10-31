@@ -659,3 +659,67 @@ func TestPTYSendWithoutHandoffPrintsBundleToStdout(t *testing.T) {
 		t.Fatal("cancel printed the bundle")
 	}
 }
+
+func TestPTYEditorHandoffRestoresTerminalAndCursor(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+	editorDir := t.TempDir()
+	logPath := filepath.Join(editorDir, "args.log")
+	script := filepath.Join(editorDir, "nvim")
+	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$EDITOR_LOG\"\nstty -a > \"$EDITOR_LOG.term\"\necho EDITOR-RAN\nsleep 0.2\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"TERM=xterm-256color", "EDITOR=" + script, "EDITOR_LOG=" + logPath}
+	p := startPTY(t, dir, 100, 30, env, bin, "tui", "--scope", "workspace", "--session", "pty9", "--handoff", handoff)
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 30
+	}, 5*time.Second)
+	p.write("G")
+	before := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		if len(frameLines(f)) != 30 {
+			return false
+		}
+		for _, line := range frameLines(f) {
+			plain := stripANSIForLog(line)
+			if strings.Contains(plain, "▸") && strings.Contains(plain, "new text") {
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second)
+	beforeFrame := latestFrame(before)
+
+	p.write("e")
+	after := p.waitFor(func(s string) bool {
+		marker := strings.LastIndex(s, "EDITOR-RAN")
+		draw := strings.LastIndex(s, "\x1b[H")
+		return marker >= 0 && draw > marker && latestFrame(s) == beforeFrame
+	}, 5*time.Second)
+	args, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("editor did not run: %v", err)
+	}
+	if !strings.Contains(string(args), "+3") || !strings.Contains(string(args), "docs/readme.md") {
+		t.Fatalf("editor args=%q", string(args))
+	}
+	term, err := os.ReadFile(logPath + ".term")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^isig\s+icanon\b.*\becho\b`).Match(term) {
+		t.Fatalf("terminal was not restored before the editor ran:\n%s", term)
+	}
+	if latestFrame(after) != beforeFrame {
+		t.Fatalf("cockpit did not resume at the same frame")
+	}
+	p.write("q")
+	p.waitExit(5 * time.Second)
+	out := p.transcript()
+	if !strings.Contains(out, "\x1b[?1049h") || !strings.Contains(out, "\x1b[?1049l") {
+		t.Fatal("alternate screen was not restored around the editor handoff")
+	}
+}

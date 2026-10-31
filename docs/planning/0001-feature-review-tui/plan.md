@@ -191,7 +191,7 @@ Phase: execution
 | Navigate hunk by hunk | ✅ | - |
 | Open the cockpit with no arguments | ✅ | - |
 | Send without Pi prints the bundle | ✅ | - |
-| Open the editor at the current file for more context | ⬜ | - |
+| Open the editor at the current file for more context | ✅ | - |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
 | List only changed files | ✅ | f93ad1d |
 | Selection loads the file automatically | ✅ | e9f978b |

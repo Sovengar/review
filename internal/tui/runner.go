@@ -58,6 +58,17 @@ func readInput(r *bufio.Reader, out chan<- inputEvent) {
 // returning. A defer restores the terminal, so panics and early returns leave
 // neither raw mode nor the alternate screen behind.
 func Run(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error) error {
+	return run(svc, session, scope, handoffPath, delivery, finish, nil)
+}
+
+// RunWithEditor behaves like Run and additionally handles "e" by suspending the
+// renderer, restoring the terminal, running editor with stdio inherited, then
+// resuming the exact same state.
+func RunWithEditor(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error) error {
+	return run(svc, session, scope, handoffPath, delivery, finish, editor)
+}
+
+func run(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error) error {
 	m, err := NewModel(svc, session, scope, handoffPath, delivery)
 	if err != nil {
 		return err
@@ -122,6 +133,26 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 	}
 	dispatch := func(keys []string) (done bool) {
 		for _, key := range keys {
+			if key == "e" && editor != nil && !m.State.Editor {
+				path, line, err := m.EditorTarget()
+				if err != nil {
+					m.State.Message = err.Error()
+					draw()
+					continue
+				}
+				// Stop the renderer and give the terminal back to the editor.
+				fmt.Fprint(os.Stdout, showCursor+leaveAltScreen)
+				_ = unix.IoctlSetTermios(fd, unix.TCSETS, old)
+				editorErr := editor(path, line)
+				// Resume exactly where the cockpit left off.
+				_ = unix.IoctlSetTermios(fd, unix.TCSETS, &raw)
+				fmt.Fprint(os.Stdout, enterAltScreen+hideCursor+"\x1b[2J")
+				if editorErr != nil {
+					m.State.Message = "editor: " + editorErr.Error()
+				}
+				draw()
+				continue
+			}
 			if finishKey(key) {
 				return true
 			}

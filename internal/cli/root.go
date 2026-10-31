@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"reviewcli.dev/review/internal/bundle"
@@ -331,13 +333,15 @@ func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int
 	}
 	if !*headless {
 		finished := ""
-		err := tui.Run(svc, svc.Session, *scope, *handoff, *delivery, func(a string) error {
+		err := tui.RunWithEditor(svc, svc.Session, *scope, *handoff, *delivery, func(a string) error {
 			finished = a
 			if *handoff != "" {
 				_, err := finishHandoff(svc, *scope, *handoff, a, *delivery)
 				return err
 			}
 			return nil
+		}, func(path string, line int) error {
+			return openEditor(svc.Repo.Root, path, line)
 		})
 		if err != nil {
 			return report(stdout, stderr, nil, err)
@@ -363,6 +367,24 @@ func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int
 	}
 	h, err := finishHandoff(svc, *scope, *handoff, *action, *delivery)
 	return report(stdout, stderr, h, err)
+}
+
+func openEditor(dir, path string, line int) error {
+	editor := os.Getenv("EDITOR")
+	if strings.TrimSpace(editor) == "" {
+		editor = "nvim"
+	}
+	args := []string{path}
+	switch filepath.Base(editor) {
+	case "nvim", "vim", "vi", "nano", "emacs", "hx", "helix":
+		args = []string{"+" + strconv.Itoa(line), path}
+	}
+	cmd := exec.Command(editor, args...)
+	cmd.Dir = dir
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
 
 func finishHandoff(svc *review.Service, scope, path, action, delivery string) (wire.Handoff, error) {

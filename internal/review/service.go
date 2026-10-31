@@ -278,3 +278,12 @@ func (s *Service) Settle(kind string) (wire.Snapshot, []wire.Comment, error) {
 	comments, err := s.RefreshComments(snap.Ref)
 	return snap, comments, err
 }
+
+func (s *Service) Clean() (int, int, error) {
+	refs, err := s.Repo.PruneReviewRefs(s.Session)
+	if err != nil {
+		return 0, 0, err
+	}
+	temp, err := s.Repo.PruneTempIndexes()
+	return refs, temp, err
+}

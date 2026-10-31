@@ -14,6 +14,7 @@ import (
 	"reviewcli.dev/review/internal/bundle"
 	"reviewcli.dev/review/internal/gitx"
 	"reviewcli.dev/review/internal/review"
+	"reviewcli.dev/review/internal/rpc"
 	"reviewcli.dev/review/internal/snapshot"
 	"reviewcli.dev/review/internal/tui"
 	"reviewcli.dev/review/internal/wire"
@@ -66,6 +67,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runBundle(args[1:], stdout, stderr)
 	case "tui":
 		return runTUI(args[1:], stdout, stderr)
+	case "rpc":
+		return runRPC(args[1:], stdout, stderr)
 	default:
 		err := fmt.Errorf("unknown command %q", cmd)
 		writeError(stdout, "usage", err.Error(), "")
@@ -198,6 +201,28 @@ func runFile(args []string, stdout, stderr io.Writer) int {
 	}
 	file, err := svc.OpenFile(*at, fs.Arg(0), *side)
 	return report(stdout, stderr, file, err)
+}
+
+func runRPC(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("rpc", stderr)
+	session := addSessionFlag(fs, "default")
+	stdio := fs.Bool("stdio", false, "serve JSONL on stdin/stdout")
+	if err := fs.Parse(args); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	if !*stdio {
+		return report(stdout, stderr, nil, usage("rpc needs --stdio"))
+	}
+	svc, err := newService(*session)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	if err := rpc.Serve(os.Stdin, stdout, svc, *session); err != nil {
+		fmt.Fprintln(stderr, "review rpc:", err)
+		return 1
+	}
+	return 0
 }
 
 func runBundle(args []string, stdout, stderr io.Writer) int {

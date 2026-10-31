@@ -8,8 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
+	"reviewcli.dev/review/internal/gitx"
+	"reviewcli.dev/review/internal/snapshot"
 	"reviewcli.dev/review/internal/wire"
 )
 
@@ -44,12 +47,84 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, helpText())
 		_ = writeJSON(stdout, wire.Ack{OK: true, Message: "help written to stderr"})
 		return 0
+	case "snapshot":
+		return runSnapshot(args[1:], stdout, stderr)
+	case "clean":
+		return runClean(args[1:], stdout, stderr)
 	default:
 		err := fmt.Errorf("unknown command %q", cmd)
 		writeError(stdout, "usage", err.Error(), "")
 		fmt.Fprintln(stderr, "review:", err)
 		return 2
 	}
+}
+
+func openRepo() (*gitx.Repo, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	return gitx.Discover(dir)
+}
+
+func addSessionFlag(fs *flag.FlagSet, fallback string) *string {
+	s := fs.String("session", fallback, "review session id")
+	return s
+}
+
+func report(stdout, stderr io.Writer, rec wire.Record, err error) int {
+	if err != nil {
+		writeError(stdout, "error", err.Error(), "")
+		fmt.Fprintln(stderr, "review:", err)
+		return exitCode(err)
+	}
+	if err := writeJSON(stdout, rec); err != nil {
+		fmt.Fprintln(stderr, "review:", err)
+		return 1
+	}
+	return 0
+}
+
+func runSnapshot(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("snapshot", stderr)
+	session := addSessionFlag(fs, "default")
+	kind := fs.String("kind", "turn", "turn or workspace")
+	if err := fs.Parse(args); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	repo, err := openRepo()
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	m, err := snapshot.New(repo, *session)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	snap, err := m.Capture(*kind)
+	return report(stdout, stderr, snap, err)
+}
+
+func runClean(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("clean", stderr)
+	session := addSessionFlag(fs, "")
+	if err := fs.Parse(args); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	repo, err := openRepo()
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	nrefs, err := repo.PruneReviewRefs(*session)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	ntmp, err := repo.PruneTempIndexes()
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	return report(stdout, stderr, wire.Ack{OK: true, Message: fmt.Sprintf("removed %d refs and %d temp indexes", nrefs, ntmp)}, nil)
 }
 
 func writeJSON(w io.Writer, rec wire.Record) error {

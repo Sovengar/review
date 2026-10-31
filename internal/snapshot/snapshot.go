@@ -1,0 +1,257 @@
+// Package snapshot owns turn/workspace snapshot labels and resolves a review
+// scope to immutable refs.
+package snapshot
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"reviewcli.dev/review/internal/gitx"
+	"reviewcli.dev/review/internal/wire"
+)
+
+var (
+	sessionRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	labelRE   = regexp.MustCompile(`^([tw])([0-9]{6})$`)
+)
+
+const (
+	KindTurn      = "turn"
+	KindWorkspace = "workspace"
+
+	ScopeTurn      = "turn"
+	ScopeSession   = "session"
+	ScopeWorkspace = "workspace"
+)
+
+type Manager struct {
+	Repo    *gitx.Repo
+	Session string
+}
+
+func New(repo *gitx.Repo, session string) (*Manager, error) {
+	if !sessionRE.MatchString(session) {
+		return nil, fmt.Errorf("invalid session %q", session)
+	}
+	return &Manager{Repo: repo, Session: session}, nil
+}
+
+func ValidSession(s string) bool { return sessionRE.MatchString(s) }
+
+func TurnRef(session string, n int) string {
+	return fmt.Sprintf("refs/review/%s/t%06d", session, n)
+}
+
+func WorkspaceRef(session string, n int) string {
+	return fmt.Sprintf("refs/review/%s/w%06d", session, n)
+}
+
+func ParseLabel(label string) (kind string, n int, err error) {
+	m := labelRE.FindStringSubmatch(label)
+	if m == nil {
+		return "", 0, fmt.Errorf("invalid snapshot label %q", label)
+	}
+	n, err = strconv.Atoi(m[2])
+	if err != nil {
+		return "", 0, err
+	}
+	if m[1] == "t" {
+		return KindTurn, n, nil
+	}
+	return KindWorkspace, n, nil
+}
+
+type snapshotRef struct {
+	Label  string
+	Ref    string
+	Commit string
+	Tree   string
+}
+
+func (m *Manager) refs(prefix string, kind string) ([]snapshotRef, error) {
+	infos, err := m.Repo.ListRefs(prefix)
+	if err != nil {
+		return nil, err
+	}
+	var out []snapshotRef
+	for _, info := range infos {
+		label := info.Name[strings.LastIndex(info.Name, "/")+1:]
+		k, _, err := ParseLabel(label)
+		if err != nil || k != kind {
+			continue
+		}
+		out = append(out, snapshotRef{Label: label, Ref: info.Name, Commit: info.Commit, Tree: info.Tree})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
+	return out, nil
+}
+
+func (m *Manager) turnRefs() ([]snapshotRef, error) {
+	_, err := New(m.Repo, m.Session)
+	if err != nil {
+		return nil, err
+	}
+	return m.refs("refs/review/"+m.Session+"/", KindTurn)
+}
+
+func (m *Manager) workspaceRefs() ([]snapshotRef, error) {
+	return m.refs("refs/review/"+m.Session+"/", KindWorkspace)
+}
+
+func nextNumber(refs []snapshotRef) int {
+	n := 0
+	for _, ref := range refs {
+		_, v, err := ParseLabel(ref.Label)
+		if err == nil && v > n {
+			n = v
+		}
+	}
+	return n + 1
+}
+
+// CaptureTurn creates a turn snapshot unless the current tree is identical to
+// the most recent turn snapshot, in which case that snapshot stays current.
+func (m *Manager) CaptureTurn() (wire.Snapshot, error) {
+	tree, err := m.Repo.TreeFromWorktree()
+	if err != nil {
+		return wire.Snapshot{}, err
+	}
+	turns, err := m.turnRefs()
+	if err != nil {
+		return wire.Snapshot{}, err
+	}
+	if len(turns) > 0 {
+		last := turns[len(turns)-1]
+		if last.Tree == tree {
+			return wire.Snapshot{Session: m.Session, Label: last.Label, Kind: KindTurn, Ref: last.Ref, Commit: last.Commit, Tree: last.Tree, Skipped: true}, nil
+		}
+	}
+	n := nextNumber(turns)
+	label := fmt.Sprintf("t%06d", n)
+	ref := TurnRef(m.Session, n)
+	parent, _, _ := m.Repo.Head()
+	commit, err := m.Repo.CommitTree(tree, parent, label, gitx.FixedTime(label))
+	if err != nil {
+		return wire.Snapshot{}, err
+	}
+	if err := m.Repo.UpdateRef(ref, commit); err != nil {
+		return wire.Snapshot{}, err
+	}
+	return wire.Snapshot{Session: m.Session, Label: label, Kind: KindTurn, Ref: ref, Commit: commit, Tree: tree}, nil
+}
+
+// CaptureWorkspace always creates a new workspace snapshot. Opening workspace
+// scope pays exactly one snapshot, and an already-open review keeps its ref.
+func (m *Manager) CaptureWorkspace() (wire.Snapshot, error) {
+	tree, err := m.Repo.TreeFromWorktree()
+	if err != nil {
+		return wire.Snapshot{}, err
+	}
+	refs, err := m.workspaceRefs()
+	if err != nil {
+		return wire.Snapshot{}, err
+	}
+	n := nextNumber(refs)
+	label := fmt.Sprintf("w%06d", n)
+	ref := WorkspaceRef(m.Session, n)
+	parent, _, _ := m.Repo.Head()
+	commit, err := m.Repo.CommitTree(tree, parent, label, gitx.FixedTime(label))
+	if err != nil {
+		return wire.Snapshot{}, err
+	}
+	if err := m.Repo.UpdateRef(ref, commit); err != nil {
+		return wire.Snapshot{}, err
+	}
+	return wire.Snapshot{Session: m.Session, Label: label, Kind: KindWorkspace, Ref: ref, Commit: commit, Tree: tree}, nil
+}
+
+// Capture captures either kind.
+func (m *Manager) Capture(kind string) (wire.Snapshot, error) {
+	switch kind {
+	case KindTurn, "":
+		return m.CaptureTurn()
+	case KindWorkspace:
+		return m.CaptureWorkspace()
+	default:
+		return wire.Snapshot{}, fmt.Errorf("unknown snapshot kind %q", kind)
+	}
+}
+
+func (m *Manager) TurnSnapshots() ([]wire.Snapshot, error) {
+	refs, err := m.turnRefs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]wire.Snapshot, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, wire.Snapshot{Session: m.Session, Label: r.Label, Kind: KindTurn, Ref: r.Ref, Commit: r.Commit, Tree: r.Tree})
+	}
+	return out, nil
+}
+
+func (m *Manager) WorkspaceSnapshots() ([]wire.Snapshot, error) {
+	refs, err := m.workspaceRefs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]wire.Snapshot, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, wire.Snapshot{Session: m.Session, Label: r.Label, Kind: KindWorkspace, Ref: r.Ref, Commit: r.Commit, Tree: r.Tree})
+	}
+	return out, nil
+}
+
+// ResolveScope maps a scope to two immutable refs.
+func (m *Manager) ResolveScope(scope string) (wire.Refs, error) {
+	switch scope {
+	case ScopeTurn:
+		turns, err := m.turnRefs()
+		if err != nil {
+			return wire.Refs{}, err
+		}
+		if len(turns) == 0 {
+			return wire.Refs{}, errors.New("no turn snapshots")
+		}
+		to := turns[len(turns)-1]
+		from := gitx.EmptyTree
+		if parent, ok, _ := m.Repo.ParentOf(to.Commit); ok {
+			from = parent
+		} else if len(turns) > 1 {
+			from = turns[len(turns)-2].Commit
+		}
+		return wire.Refs{From: from, To: to.Ref}, nil
+	case ScopeSession:
+		turns, err := m.turnRefs()
+		if err != nil {
+			return wire.Refs{}, err
+		}
+		if len(turns) == 0 {
+			return wire.Refs{}, errors.New("no session snapshots")
+		}
+		from := turns[0].Ref
+		if parent, ok, _ := m.Repo.ParentOf(turns[0].Commit); ok {
+			from = parent
+		}
+		return wire.Refs{From: from, To: turns[len(turns)-1].Ref}, nil
+	case ScopeWorkspace:
+		snap, err := m.CaptureWorkspace()
+		if err != nil {
+			return wire.Refs{}, err
+		}
+		head, ok, err := m.Repo.Head()
+		if err != nil {
+			return wire.Refs{}, err
+		}
+		from := gitx.EmptyTree
+		if ok {
+			from = head
+		}
+		return wire.Refs{From: from, To: snap.Ref}, nil
+	default:
+		return wire.Refs{}, fmt.Errorf("unknown scope %q", scope)
+	}
+}

@@ -177,11 +177,11 @@ per-comment resolution automation; retention policy beyond `review clean`; Windo
 
 ## Progress
 
-Phase: planning
+Phase: execution
 | Scenario (behavior.feature) | Status | Commit |
 | --- | --- | --- |
-| Capture a snapshot at a turn boundary | ⬜ | |
-| Skip a snapshot when nothing changed | ⬜ | |
+| Capture a snapshot at a turn boundary | ✅ | |
+| Skip a snapshot when nothing changed | ✅ | |
 | Review the last turn | ⬜ | |
 | Review the whole session | ⬜ | |
 | Review the workspace at an immutable snapshot | ⬜ | |
@@ -195,5 +195,5 @@ Phase: planning
 | Cancel the review | ⬜ | |
 | A crashed or timed-out cockpit sends nothing | ⬜ | |
 | Every core command is machine-readable | ⬜ | |
-| Prune review references | ⬜ | |
+| Prune review references | ✅ | |
 | The cockpit is a pure projection | ⬜ | |

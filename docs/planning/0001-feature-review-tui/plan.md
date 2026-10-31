@@ -194,7 +194,7 @@ Phase: execution
 | Open the editor at the current file for more context | ⬜ | - |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
 | List only changed files | ✅ | f93ad1d |
-| Selection loads the file automatically | ✅ | - |
+| Selection loads the file automatically | ✅ | e9f978b |
 | A comment survives the agent editing the same region | ✅ | d33c3fb |
 | A comment that cannot be placed becomes stale | ✅ | d33c3fb |
 | Send the review to Pi | ✅ | 813d5e0 |

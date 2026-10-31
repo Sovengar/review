@@ -108,8 +108,8 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 	events := make(chan inputEvent, 64)
 	go readInput(bufio.NewReader(os.Stdin), events)
 
-	var escPending, escSeq bool
 	var escTimer, loadTimer <-chan time.Time
+	decoder := &keyDecoder{}
 	finishKey := func(key string) bool {
 		if m.Update(KeyMsg{Key: key}) {
 			return true
@@ -118,6 +118,14 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 			loadTimer = time.After(60 * time.Millisecond)
 		}
 		draw()
+		return false
+	}
+	dispatch := func(keys []string) (done bool) {
+		for _, key := range keys {
+			if finishKey(key) {
+				return true
+			}
+		}
 		return false
 	}
 
@@ -135,10 +143,16 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 			m.LoadSelection()
 			draw()
 		case <-escTimer:
-			escPending, escSeq, escTimer = false, false, nil
-			if finishKey("esc") {
-				return nil
+			escTimer = nil
+			if decoder.Pending() == decEsc {
+				decoder.reset()
+				if finishKey("esc") {
+					return nil
+				}
+				continue
 			}
+			// An incomplete CSI/SS3 sequence is consumed and ignored.
+			decoder.reset()
 		case ev := <-events:
 			if ev.err != nil {
 				if ev.err == io.EOF {
@@ -147,44 +161,141 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 				}
 				return ev.err
 			}
-			b := ev.b
-			if escPending {
-				if !escSeq && b == '[' {
-					escSeq = true
-					continue
-				}
-				if escSeq {
-					escPending, escSeq, escTimer = false, false, nil
-					switch b {
-					case 'A':
-						if finishKey("k") {
-							return nil
-						}
-					case 'B':
-						if finishKey("j") {
-							return nil
-						}
-					}
-					continue
-				}
-				escPending, escTimer = false, nil
-				if finishKey("esc") {
-					return nil
-				}
+			decoder.editor = m.State.Editor
+			keys := decoder.Feed(ev.b)
+			if decoder.Pending() != decNone {
+				escTimer = time.After(40 * time.Millisecond)
+			} else {
+				escTimer = nil
 			}
-			if b == 27 {
-				escPending, escSeq, escTimer = true, false, time.After(40*time.Millisecond)
-				continue
-			}
-			key := keyForByte(b, m.State.Editor)
-			if key == "" {
-				continue
-			}
-			if finishKey(key) {
+			if dispatch(keys) {
 				return nil
 			}
 		}
 	}
+}
+
+const (
+	decNone = iota
+	decEsc
+	decCSI
+	decSS3
+)
+
+// keyDecoder consumes a byte stream and emits whole key names. CSI sequences
+// (ESC [ <params> <final>) and SS3 sequences are consumed atomically: the
+// parameter bytes never reach the model as printable keys. Unrecognised or
+// malformed sequences are swallowed.
+type keyDecoder struct {
+	editor bool
+	state  int
+	params []byte
+}
+
+func (d *keyDecoder) Pending() int { return d.state }
+
+func (d *keyDecoder) reset() {
+	d.state = decNone
+	d.params = d.params[:0]
+}
+
+func (d *keyDecoder) Feed(b byte) []string {
+	switch d.state {
+	case decNone:
+		if b == 0x1b {
+			d.state = decEsc
+			return nil
+		}
+		if k := keyForByte(b, d.editor); k != "" {
+			return []string{k}
+		}
+		return nil
+	case decEsc:
+		switch b {
+		case '[':
+			d.state = decCSI
+			d.params = d.params[:0]
+			return nil
+		case 'O':
+			d.state = decSS3
+			return nil
+		case 0x1b:
+			// A repeated ESC restarts the lone-ESC timeout.
+			return nil
+		default:
+			d.state = decNone
+			keys := []string{"esc"}
+			if k := keyForByte(b, d.editor); k != "" {
+				keys = append(keys, k)
+			}
+			return keys
+		}
+	case decCSI:
+		if b >= 0x40 && b <= 0x7e {
+			d.state = decNone
+			if k := csiKey(string(d.params), b); k != "" {
+				return []string{k}
+			}
+			return nil
+		}
+		if b >= 0x20 && b <= 0x3f {
+			d.params = append(d.params, b)
+			return nil
+		}
+		d.state = decNone
+		return nil
+	case decSS3:
+		d.state = decNone
+		switch b {
+		case 'A':
+			return []string{"k"}
+		case 'B':
+			return []string{"j"}
+		case 'C':
+			return []string{"l"}
+		case 'D':
+			return []string{"h"}
+		case 'H':
+			return []string{"home"}
+		case 'F':
+			return []string{"end"}
+		}
+		return nil
+	}
+	return nil
+}
+
+func csiKey(params string, final byte) string {
+	switch final {
+	case 'A':
+		return "k"
+	case 'B':
+		return "j"
+	case 'C':
+		return "l"
+	case 'D':
+		return "h"
+	case 'H':
+		return "home"
+	case 'F':
+		return "end"
+	case '~':
+		first := params
+		if i := strings.IndexByte(first, ';'); i >= 0 {
+			first = first[:i]
+		}
+		switch first {
+		case "1", "7":
+			return "home"
+		case "4", "8":
+			return "end"
+		case "5":
+			return "pageup"
+		case "6":
+			return "pagedown"
+		}
+	}
+	return ""
 }
 
 func setColorProfile(enabled bool) {

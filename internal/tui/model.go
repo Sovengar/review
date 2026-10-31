@@ -147,6 +147,18 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.move(1)
 	case "k", "up":
 		m.move(-1)
+	case "pageup":
+		m.move(-10)
+	case "pagedown":
+		m.move(10)
+	case "home":
+		if m.State.Focus == PaneContent {
+			m.State.LineCursor = 0
+		}
+	case "end":
+		if m.State.Focus == PaneContent {
+			m.State.LineCursor = maxInt(0, len(m.State.File.Lines)-1)
+		}
 	case "enter":
 		if m.State.Focus == PaneFiles {
 			m.LoadSelection()

@@ -415,3 +415,33 @@ func TestPTYSelectionLoadsWithoutEnter(t *testing.T) {
 	p.write("q")
 	p.waitExit(5 * time.Second)
 }
+
+func TestPTYArrowAndModifiedCSIAdvanceExactlyOneFile(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty3", "--handoff", handoff)
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 30
+	}, 5*time.Second)
+
+	p.write("\x1b[B")
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  src/main.go") && len(frameLines(f)) == 30
+	}, 3*time.Second)
+
+	// A modified CSI (ESC [ 1 ; 5 B) must also advance exactly one file, not
+	// leak "1;5B" as printable input.
+	p.write("\x1b[1;5B")
+	got := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  src/nested/deep.go") && len(frameLines(f)) == 30
+	}, 3*time.Second)
+	if strings.Contains(latestFrame(got), "diff  docs/readme.md") {
+		t.Fatal("modified CSI jumped backwards or replayed bytes")
+	}
+	p.write("q")
+	p.waitExit(5 * time.Second)
+}

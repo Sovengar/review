@@ -171,9 +171,9 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		setup func(*Model)
 		keys  []string
 	}{
-		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "O", "e", "E", "Q", "tab", "s", "q"}},
-		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "tab", "s", "q"}},
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "O", "e", "E", "Q", "i", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
 		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",
@@ -214,5 +214,41 @@ func TestKeybindsBarUsesRoundedBorderAndTruncatesOneLine(t *testing.T) {
 				t.Fatalf("%dx%d keybinds bar lacks a rounded border/title:\n%s", size.w, size.h, bar)
 			}
 		}
+	}
+}
+
+func TestTitleBarHasNoFilesCountOrRefNoiseByDefault(t *testing.T) {
+	_, m := fixture(t)
+	m.State.Width, m.State.Height = 100, 30
+	m.State.Scope = "turn"
+	m.State.Session = "session-with-a-long-id"
+	frame := Render(m.State)
+	if !strings.Contains(frame, "review") || !strings.Contains(frame, "TURN") {
+		t.Fatalf("title missing review/scope:\n%s", frame)
+	}
+	if !strings.Contains(frame, "session-") || strings.Count(frame, "session-") > 1 {
+		t.Fatalf("short session id missing or not shortened:\n%s", frame)
+	}
+	titleLine := strings.Split(frame, "\n")[0]
+	for _, noise := range []string{"files 3", "files ", "fromref", "toref", "scope="} {
+		if strings.Contains(titleLine, noise) {
+			t.Fatalf("title leaked %q:\n%s", noise, frame)
+		}
+	}
+	m.Update(KeyMsg{Key: "i"})
+	frame = Render(m.State)
+	if !strings.Contains(frame, "→") || !strings.Contains(frame, "fromref") || !strings.Contains(frame, "toref") {
+		t.Fatalf("info line did not reveal refs:\n%s", frame)
+	}
+}
+
+func TestTitleBarTruncatesInsteadOfWrapping(t *testing.T) {
+	_, m := fixture(t)
+	m.State.Scope = "workspace"
+	m.State.Session = "abcdefghijklmnop"
+	m.State.InfoLine = true
+	for _, cols := range []int{20, 40, 80} {
+		m.State.Width, m.State.Height = cols, 20
+		checkFrame(t, Render(m.State), cols, 20)
 	}
 }

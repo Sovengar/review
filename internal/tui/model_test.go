@@ -69,9 +69,19 @@ func fixture(t *testing.T) (*fakeService, *Model) {
 func TestRenderIsPureProjectionWithAlwaysVisibleQueue(t *testing.T) {
 	_, m := fixture(t)
 	out := Render(m.State)
-	for _, want := range []string{"scope=turn", "turn", "files", "queue (1)", "queued note", "fromref", "toref"} {
+	for _, want := range []string{"TURN", "files", "queue (1)", "queued note"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("render missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "fromref") || strings.Contains(out, "toref") {
+		t.Fatalf("refs should be hidden until the info line is toggled:\n%s", out)
+	}
+	m.Update(KeyMsg{Key: "i"})
+	out = Render(m.State)
+	for _, want := range []string{"fromref", "toref"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("info line missing %q:\n%s", want, out)
 		}
 	}
 }

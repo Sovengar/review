@@ -157,6 +157,8 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.togglePane(PaneContent)
 	case "Q":
 		m.togglePane(PaneQueue)
+	case "i":
+		m.State.InfoLine = !m.State.InfoLine
 	case "j", "down":
 		m.move(1)
 	case "k", "up":

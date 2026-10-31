@@ -591,7 +591,7 @@ func TestPTYNoArgsOpensTurnScopeAndFallsBackToWorkspace(t *testing.T) {
 		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyturn", "REVIEW_SESSION="}, bin)
 		p.waitFor(func(s string) bool {
 			f := latestFrame(s)
-			return strings.Contains(f, "scope=turn") && strings.Contains(f, "session=ptyturn") && len(frameLines(f)) == 30
+			return strings.Contains(f, "TURN") && strings.Contains(f, "ptyturn") && len(frameLines(f)) == 30
 		}, 5*time.Second)
 		p.write("q")
 		p.waitExit(5 * time.Second)
@@ -601,7 +601,7 @@ func TestPTYNoArgsOpensTurnScopeAndFallsBackToWorkspace(t *testing.T) {
 		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyfresh", "REVIEW_SESSION="}, bin)
 		p.waitFor(func(s string) bool {
 			f := latestFrame(s)
-			return strings.Contains(f, "scope=workspace") && len(frameLines(f)) == 30
+			return strings.Contains(f, "WORKSPACE") && len(frameLines(f)) == 30
 		}, 5*time.Second)
 		p.write("q")
 		p.waitExit(5 * time.Second)
@@ -621,7 +621,7 @@ func TestPTYSendWithoutHandoffPrintsBundleToStdout(t *testing.T) {
 	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "turn", "--session", "pty8")
 	p.waitFor(func(s string) bool {
 		f := latestFrame(s)
-		return strings.Contains(f, "scope=turn") && len(frameLines(f)) == 30
+		return strings.Contains(f, "TURN") && len(frameLines(f)) == 30
 	}, 5*time.Second)
 	p.write("s")
 	p.waitExit(5 * time.Second)
@@ -651,7 +651,7 @@ func TestPTYSendWithoutHandoffPrintsBundleToStdout(t *testing.T) {
 	p2 := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "turn", "--session", "pty8")
 	p2.waitFor(func(s string) bool {
 		f := latestFrame(s)
-		return strings.Contains(f, "scope=turn") && len(frameLines(f)) == 30
+		return strings.Contains(f, "TURN") && len(frameLines(f)) == 30
 	}, 5*time.Second)
 	p2.write("q")
 	p2.waitExit(5 * time.Second)

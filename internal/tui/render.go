@@ -157,10 +157,22 @@ func normaliseFrame(lines []string, cols, rows int) string {
 }
 
 func renderTitleBar(s State, cols int, t theme) string {
-	files, comments := len(s.View.Files), len(s.Comments)
-	scopeSel := s.Scope
-	title := fmt.Sprintf(" review  scope=%s  session=%s  %s → %s  files %d  comments %d ",
-		scopeSel, s.Session, shortRef(s.View.Refs.From), shortRef(s.View.Refs.To), files, comments)
+	scope := strings.ToUpper(s.Scope)
+	if scope == "" {
+		scope = "TURN"
+	}
+	title := " review  " + scope
+	if s.Session != "" && s.Session != "default" {
+		id := s.Session
+		if len([]rune(id)) > 8 {
+			id = string([]rune(id)[:8])
+		}
+		title += "  " + id
+	}
+	if s.InfoLine && (s.View.Refs.From != "" || s.View.Refs.To != "") {
+		title += "  " + shortRef(s.View.Refs.From) + " → " + shortRef(s.View.Refs.To)
+	}
+	title += " "
 	return t.bold(cText).Render(fit(title, cols))
 }
 
@@ -181,11 +193,11 @@ func keybindText(s State) string {
 	case s.Editor:
 		return "enter save · esc cancel · ctrl-j newline"
 	case s.Focus == PaneFiles:
-		return "j/k move · {/} file · enter open · e hide · E content · Q queue · tab focus · s send · q quit"
+		return "j/k move · {/} file · enter open · e hide · E content · Q queue · i info · tab focus · s send · q quit"
 	case s.Focus == PaneQueue:
-		return "j/k move · enter jump · x delete · Q hide · e files · E content · tab focus · s send · q quit"
+		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · tab focus · s send · q quit"
 	default:
-		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · O editor · e/E/Q panes · tab focus · s send · q quit"
+		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · O editor · e/E/Q panes · i info · tab focus · s send · q quit"
 	}
 }
 

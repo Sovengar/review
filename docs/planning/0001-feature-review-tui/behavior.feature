@@ -96,6 +96,14 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Show a quiet title bar
+    Given the cockpit is running
+    Then the title shows review and the active scope
+    And it shows the short session id only when present
+    And it does not show file counts or the raw ref pair
+    And i reveals the ref info line on demand
+    And the title never wraps
+
   Scenario: Show context-aware keybindings
     Given the cockpit is running
     Then the bottom bar has a rounded border and a title

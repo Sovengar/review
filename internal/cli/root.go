@@ -259,7 +259,7 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 	if *handoff == "" {
 		return report(stdout, stderr, nil, usage("tui needs --handoff FILE"))
 	}
-	if *action == "none" {
+	if *headless && *action == "none" {
 		return report(stdout, stderr, wire.Ack{OK: true, Message: "no handoff written"}, nil)
 	}
 	svc, err := newService(*session)

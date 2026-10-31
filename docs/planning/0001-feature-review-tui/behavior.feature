@@ -96,6 +96,16 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Toggle a file between diff and full-file presentation
+    Given a changed file is open in the content pane
+    When the reviewer presses p
+    Then the file switches between diff and full-file presentation
+    And the full-file view shows unchanged lines that the diff hides
+    And changed lines remain highlighted and comment markers survive
+    And the cursor stays on the same source line
+    And the presentation is remembered per file while the scope is open
+    And a deleted file reports that only the diff presentation exists
+
   Scenario: Search the scope
     Given the cockpit is showing a scope with changed files
     When the reviewer presses / and enters a pattern

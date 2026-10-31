@@ -23,19 +23,19 @@ const (
 )
 
 type State struct {
-	Scope       string
-	Session     string
-	View        wire.View
-	Tree        wire.Tree
-	File        wire.File
-	Comments    []wire.Comment
-	Focus       Pane
-	FileCursor  int
-	LineCursor  int
-	QueueCursor int
-	Editor      bool
-	EditorText  string
-	Message     string
+	Scope        string
+	Session      string
+	View         wire.View
+	Tree         wire.Tree
+	File         wire.File
+	Comments     []wire.Comment
+	Focus        Pane
+	FileCursor   int
+	LineCursor   int
+	QueueCursor  int
+	Editor       bool
+	EditorText   string
+	Message      string
 	LoadError    string
 	HunkCursor   int
 	CursorHeader bool
@@ -51,6 +51,7 @@ type State struct {
 	HiddenContent bool
 	HiddenQueue   bool
 	InfoLine      bool
+	Presentation  string
 
 	SearchEditing bool
 	SearchActive  bool
@@ -82,6 +83,7 @@ type Model struct {
 	commentScope     string
 	commentNav       bool
 	searchSaved      searchCursor
+	presentations    map[string]string
 }
 
 func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model, error) {
@@ -95,10 +97,11 @@ func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model
 		return nil, err
 	}
 	m := &Model{
-		Service:     svc,
-		HandoffPath: handoffPath,
-		Delivery:    delivery,
-		cache:       make(map[string]wire.File),
+		Service:       svc,
+		HandoffPath:   handoffPath,
+		Delivery:      delivery,
+		cache:         make(map[string]wire.File),
+		presentations: make(map[string]string),
 		State: State{
 			Scope:    scope,
 			Session:  session,
@@ -177,6 +180,8 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.togglePane(PaneQueue)
 	case "i":
 		m.State.InfoLine = !m.State.InfoLine
+	case "p":
+		m.togglePresentation()
 	case "1":
 		m.switchScope("turn")
 	case "2":
@@ -248,8 +253,36 @@ func (m *Model) Update(msg KeyMsg) bool {
 	return false
 }
 
+func (m *Model) presentationFor(path string) string {
+	if p := m.presentations[path]; p != "" {
+		return p
+	}
+	return "diff"
+}
 
-
+func (m *Model) togglePresentation() {
+	if m.State.File.Path == "" {
+		m.State.Message = "open a file first"
+		return
+	}
+	d, ok := findDiff(m.State.View, m.State.File.Path)
+	if !ok {
+		m.State.Message = "open a file first"
+		return
+	}
+	if d.Status == "deleted" {
+		m.State.Message = "deleted file only offers diff presentation"
+		return
+	}
+	next := "file"
+	if m.State.Presentation == "file" {
+		next = "diff"
+	}
+	m.presentations[m.State.File.Path] = next
+	m.State.Presentation = next
+	m.State.CursorHeader = false
+	m.State.Message = "presentation: " + next
+}
 
 func (m *Model) switchScope(scope string) {
 	view, err := m.Service.OpenScope(scope)
@@ -281,6 +314,8 @@ func (m *Model) switchScope(scope string) {
 	m.State.SearchQuery = ""
 	m.State.SearchInput = ""
 	m.State.SearchIndex = 0
+	m.presentations = make(map[string]string)
+	m.State.Presentation = "diff"
 	if len(view.Files) == 0 {
 		m.State.File = wire.File{}
 		return
@@ -335,7 +370,6 @@ func (m *Model) togglePane(p Pane) {
 	}
 }
 
-
 func (m *Model) gotoComment(d int) {
 	n := len(m.State.Comments)
 	if n == 0 {
@@ -385,7 +419,6 @@ func (m *Model) gotoComment(d int) {
 	m.State.LineCursor = clamp(line, 0, maxInt(0, len(m.State.File.Lines)-1))
 	m.State.Message = fmt.Sprintf("comment %d/%d", next+1, n)
 }
-
 
 type searchMatch struct {
 	file, hunk int
@@ -735,6 +768,7 @@ func (m *Model) openPath(path string) error {
 	m.State.LoadError = ""
 	if cached, ok := m.cache[key]; ok {
 		m.State.File = cached
+		m.State.Presentation = m.presentationFor(path)
 		m.State.LineCursor = 0
 		m.State.CursorHeader = false
 		m.State.Message = ""
@@ -747,6 +781,7 @@ func (m *Model) openPath(path string) error {
 	m.State.File = file
 	m.State.File.Side = side
 	m.cache[key] = file
+	m.State.Presentation = m.presentationFor(path)
 	m.State.LineCursor = 0
 	m.State.CursorHeader = false
 	if file.Binary {

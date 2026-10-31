@@ -173,7 +173,7 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		keys  []string
 	}{
 		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "O", "e", "E", "Q", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "p", "O", "e", "E", "Q", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
 		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
@@ -588,5 +588,131 @@ func TestSearchHighlightsAllAndCurrentMatchesWithTwoTones(t *testing.T) {
 	frame := Render(m.State)
 	if !strings.Contains(frame, "48;5;58m") || !strings.Contains(frame, "48;5;214m") {
 		t.Fatalf("two match tones missing:\n%q", frame)
+	}
+}
+
+func presentationFixture(t *testing.T) (*fakeService, *Model) {
+	t.Helper()
+	lines := make([]wire.FileLine, 0, 6)
+	for i, text := range []string{"one", "two", "three", "four", "five", "six"} {
+		lines = append(lines, wire.FileLine{N: i + 1, Text: text})
+	}
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{
+			Header: "@@ -1,3 +1,3 @@", OldStart: 1, NewStart: 1, Fingerprint: "a", Lines: []wire.DiffLine{
+				{Kind: "context", OldLine: 1, NewLine: 1, Text: "one"},
+				{Kind: "add", NewLine: 2, Text: "two"},
+				{Kind: "context", OldLine: 2, NewLine: 3, Text: "three"},
+			},
+		}}}},
+		Comments: []wire.Comment{{ID: "c", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 2, EndLine: 2, Body: "keep marker", State: wire.StatePending}},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{"a.txt": {Path: "a.txt", Lines: lines}}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.State.Width, m.State.Height = 100, 30
+	return svc, m
+}
+
+func TestFilePresentationContainsUnchangedLinesAndPreservesCursorAndComments(t *testing.T) {
+	_, m := presentationFixture(t)
+	m.State.Focus = PaneContent
+	m.State.LineCursor = 1
+	diffFrame := Render(m.State)
+	if strings.Contains(diffFrame, "five") {
+		t.Fatalf("diff presentation unexpectedly shows unchanged line five:\n%s", diffFrame)
+	}
+	if !strings.Contains(diffFrame, "keep marker") {
+		t.Fatal("comment marker missing in diff presentation")
+	}
+	m.Update(KeyMsg{Key: "p"})
+	if m.State.Presentation != "file" || m.State.LineCursor != 1 {
+		t.Fatalf("toggle: presentation=%q cursor=%d", m.State.Presentation, m.State.LineCursor)
+	}
+	fileFrame := Render(m.State)
+	if !strings.Contains(fileFrame, "five") || !strings.Contains(fileFrame, "four") {
+		t.Fatalf("full-file presentation missing unchanged lines:\n%s", fileFrame)
+	}
+	if !strings.Contains(fileFrame, "keep marker") {
+		t.Fatal("comment marker did not survive the toggle")
+	}
+	m.Update(KeyMsg{Key: "p"})
+	if m.State.Presentation != "diff" || m.State.LineCursor != 1 {
+		t.Fatalf("toggle back: presentation=%q cursor=%d", m.State.Presentation, m.State.LineCursor)
+	}
+	if strings.Contains(Render(m.State), "five") {
+		t.Fatal("diff presentation still shows unchanged lines after toggle back")
+	}
+}
+
+func TestPresentationIsRememberedPerFileAndDeletedOnlyOffersDiff(t *testing.T) {
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{
+			{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "a"}}},
+			{Path: "b.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "b"}}},
+			{Path: "gone.txt", Status: "deleted", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", OldStart: 1, NewStart: 1}}},
+		},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{
+		"a.txt":    {Path: "a.txt", Lines: []wire.FileLine{{N: 1, Text: "a"}}},
+		"b.txt":    {Path: "b.txt", Lines: []wire.FileLine{{N: 1, Text: "b"}}},
+		"gone.txt": {Path: "gone.txt", Lines: []wire.FileLine{{N: 1, Text: "gone"}}},
+	}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(KeyMsg{Key: "p"})
+	if m.State.Presentation != "file" {
+		t.Fatal("file presentation not enabled")
+	}
+	m.Update(KeyMsg{Key: "}"})
+	if m.State.File.Path != "b.txt" || m.State.Presentation != "diff" {
+		t.Fatalf("presentation leaked to b.txt: path=%q presentation=%q", m.State.File.Path, m.State.Presentation)
+	}
+	m.Update(KeyMsg{Key: "{"})
+	if m.State.File.Path != "a.txt" || m.State.Presentation != "file" {
+		t.Fatalf("presentation not remembered for a.txt: path=%q presentation=%q", m.State.File.Path, m.State.Presentation)
+	}
+	m.State.FileCursor = 2
+	if err := m.openPath("gone.txt"); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(KeyMsg{Key: "p"})
+	if m.State.Presentation != "diff" || !strings.Contains(m.State.Message, "deleted file") {
+		t.Fatalf("deleted file presentation: %q msg=%q", m.State.Presentation, m.State.Message)
+	}
+}
+
+func TestHunkNavigationInFilePresentationLandsOnHunkFirstLine(t *testing.T) {
+	lines := make([]wire.FileLine, 0, 20)
+	for i := 1; i <= 20; i++ {
+		lines = append(lines, wire.FileLine{N: i, Text: fmt.Sprintf("source-%02d", i)})
+	}
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{
+			{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "a"},
+			{Header: "@@ -10 +10 @@", NewStart: 10, Fingerprint: "b"},
+		}}},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{"a.txt": {Path: "a.txt", Lines: lines}}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(KeyMsg{Key: "p"})
+	m.Update(KeyMsg{Key: "J"})
+	if m.State.Presentation != "file" || m.State.HunkCursor != 1 || m.State.LineCursor != 9 {
+		t.Fatalf("hunk nav in file: presentation=%q hunk=%d line=%d", m.State.Presentation, m.State.HunkCursor, m.State.LineCursor)
+	}
+	m.State.Width, m.State.Height = 100, 20
+	frame := Render(m.State)
+	if !strings.Contains(frame, "source-10") {
+		t.Fatalf("hunk first line not visible in full file:\n%s", frame)
 	}
 }

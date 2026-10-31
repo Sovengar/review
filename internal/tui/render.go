@@ -207,7 +207,7 @@ func keybindText(s State) string {
 	case s.Focus == PaneQueue:
 		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	default:
-		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · O editor · e/E/Q panes · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
+		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · p presentation · O editor · e/E/Q panes · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	}
 }
 
@@ -457,11 +457,14 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	diff, isDiff := findDiff(s.View, s.File.Path)
 	title := "file  " + s.File.Path
 	var lines []contentLine
-	if isDiff && len(diff.Hunks) > 0 {
+	if isDiff && len(diff.Hunks) > 0 && s.Presentation != "file" {
 		title = fileHeaderText(s, diff, t)
 		rule := t.fg(cBorder).Render(strings.Repeat("─", maxInt(1, w-4)))
 		lines = append([]contentLine{{text: rule}}, diffLines(s, diff, t)...)
 	} else {
+		if s.Presentation == "file" {
+			title = "file  " + s.File.Path + t.fg(cDim).Render("  (full file)")
+		}
 		lines = fileLines(s, t)
 	}
 	if isDiff && diff.Status == "deleted" {
@@ -514,6 +517,16 @@ func renderContentPane(s State, w, h int, t theme) []string {
 
 func fileLines(s State, t theme) []contentLine {
 	lexer := lexerFor(s.File.Path, s.File.Language)
+	added := map[int]bool{}
+	if d, ok := findDiff(s.View, s.File.Path); ok {
+		for _, h := range d.Hunks {
+			for _, l := range h.Lines {
+				if l.Kind == "add" && l.NewLine > 0 {
+					added[l.NewLine] = true
+				}
+			}
+		}
+	}
 	out := make([]contentLine, 0, len(s.File.Lines))
 	for i, line := range s.File.Lines {
 		cur := i == s.LineCursor
@@ -523,11 +536,15 @@ func fileLines(s State, t theme) []contentLine {
 		}
 		num := t.fg(cDim).Render(fmt.Sprintf("%4d", line.N))
 		text := highlightLine(t, lexer, line.Text)
+		bg := ""
+		if added[line.N] {
+			bg = "22"
+		}
 		inline := ""
 		if !s.Editor || s.LineCursor+1 != line.N {
 			inline = inlineComments(s, s.File.Path, line.N, wire.SideNew, t)
 		}
-		out = append(out, contentLine{text: marker + num + " " + text, current: cur, inline: inline})
+		out = append(out, contentLine{text: marker + num + " " + text, current: cur, bg: bg, inline: inline})
 	}
 	return out
 }

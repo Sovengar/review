@@ -172,9 +172,9 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		setup func(*Model)
 		keys  []string
 	}{
-		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "1", "2", "3", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "O", "e", "E", "Q", "i", "1", "2", "3", "tab", "s", "q"}},
-		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "1", "2", "3", "tab", "s", "q"}},
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "O", "e", "E", "Q", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "/", "n", "N", "1", "2", "3", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
 		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",
@@ -464,5 +464,129 @@ func TestCommentNavigationShowsIndexAndScrollsTargetIntoView(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("target hunk header/cursor not visible after jump:\n%s", plain)
+	}
+}
+
+func searchFixture(t *testing.T) (*fakeService, *Model) {
+	t.Helper()
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{
+			{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{
+				{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "a1", Lines: []wire.DiffLine{{Kind: "context", OldLine: 1, NewLine: 1, Text: "ordinary line"}}},
+				{Header: "@@ -10 +10 @@", NewStart: 10, Fingerprint: "a2", Lines: []wire.DiffLine{{Kind: "add", NewLine: 10, Text: "first needle here"}}},
+			}},
+			{Path: "b.txt", Status: "modified", Hunks: []wire.Hunk{
+				{Header: "@@ -3 +3 @@", NewStart: 3, Fingerprint: "b1", Lines: []wire.DiffLine{{Kind: "context", OldLine: 3, NewLine: 3, Text: "second needle here"}}},
+			}},
+		},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{
+		"a.txt": {Path: "a.txt", Lines: make([]wire.FileLine, 20)},
+		"b.txt": {Path: "b.txt", Lines: make([]wire.FileLine, 20)},
+	}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, m
+}
+
+func typeSearch(m *Model, pattern string) {
+	m.Update(KeyMsg{Key: "/"})
+	for _, r := range pattern {
+		m.Update(KeyMsg{Key: string(r)})
+	}
+	m.Update(KeyMsg{Key: "enter"})
+}
+
+func TestSearchJumpsFirstMatchAcrossAllHunks(t *testing.T) {
+	_, m := searchFixture(t)
+	m.State.Width, m.State.Height = 100, 24
+	typeSearch(m, "needle")
+	if m.State.File.Path != "a.txt" || m.State.HunkCursor != 1 || m.State.LineCursor != 9 || m.State.CursorHeader {
+		t.Fatalf("first match: file=%q hunk=%d line=%d header=%v", m.State.File.Path, m.State.HunkCursor, m.State.LineCursor, m.State.CursorHeader)
+	}
+	if !strings.Contains(m.State.Message, "match 1/2") {
+		t.Fatalf("match index=%q", m.State.Message)
+	}
+	if !strings.Contains(Render(m.State), "@@ -10 +10 @@") {
+		t.Fatal("second hunk not scrolled into view")
+	}
+}
+
+func TestSearchNextAndPreviousCrossFilesAndWrap(t *testing.T) {
+	_, m := searchFixture(t)
+	typeSearch(m, "needle")
+	m.Update(KeyMsg{Key: "n"})
+	if m.State.File.Path != "b.txt" || m.State.LineCursor != 2 || !strings.Contains(m.State.Message, "2/2") {
+		t.Fatalf("n across file: file=%q line=%d msg=%q", m.State.File.Path, m.State.LineCursor, m.State.Message)
+	}
+	m.Update(KeyMsg{Key: "n"})
+	if m.State.File.Path != "a.txt" || m.State.HunkCursor != 1 || !strings.Contains(m.State.Message, "1/2") {
+		t.Fatalf("n wrap: file=%q hunk=%d msg=%q", m.State.File.Path, m.State.HunkCursor, m.State.Message)
+	}
+	m.Update(KeyMsg{Key: "N"})
+	if m.State.File.Path != "b.txt" || !strings.Contains(m.State.Message, "2/2") {
+		t.Fatalf("N wrap back: file=%q msg=%q", m.State.File.Path, m.State.Message)
+	}
+}
+
+func TestSearchInvalidRegexFallsBackToLiteralWithHint(t *testing.T) {
+	svc, m := searchFixture(t)
+	svc.view.Files[0].Hunks[1].Lines[0].Text = "func(needle"
+	m.State.View = svc.view
+	typeSearch(m, "func(")
+	if !m.State.SearchActive || !strings.Contains(m.State.Message, "invalid regex") || !strings.Contains(m.State.Message, "1/1") {
+		t.Fatalf("invalid regex fallback: active=%v msg=%q", m.State.SearchActive, m.State.Message)
+	}
+	if !strings.Contains(Render(m.State), "invalid regex") {
+		t.Fatal("literal fallback hint missing from footer")
+	}
+}
+
+func TestSearchEmptyResultAndEscapeRestoreCursor(t *testing.T) {
+	_, m := searchFixture(t)
+	m.State.File.Path = "b.txt"
+	m.State.FileCursor = 1
+	m.State.LineCursor = 5
+	m.State.HunkCursor = 0
+	typeSearch(m, "does-not-exist")
+	if m.State.FileCursor != 1 || m.State.LineCursor != 5 || !strings.Contains(m.State.Message, "no match") {
+		t.Fatalf("empty search moved cursor: file=%d line=%d msg=%q", m.State.FileCursor, m.State.LineCursor, m.State.Message)
+	}
+	typeSearch(m, "needle")
+	if m.State.File.Path != "a.txt" {
+		t.Fatal("search did not move")
+	}
+	m.Update(KeyMsg{Key: "esc"})
+	if m.State.SearchActive || m.State.SearchQuery != "" || m.State.File.Path != "b.txt" || m.State.LineCursor != 5 {
+		t.Fatalf("esc did not clear/restore: active=%v q=%q file=%q line=%d", m.State.SearchActive, m.State.SearchQuery, m.State.File.Path, m.State.LineCursor)
+	}
+}
+
+func TestSearchHighlightsAllAndCurrentMatchesWithTwoTones(t *testing.T) {
+	setColorProfile(true)
+	t.Cleanup(func() { setColorProfile(false) })
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{
+			Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "a", Lines: []wire.DiffLine{
+				{Kind: "add", NewLine: 1, Text: "needle one"},
+				{Kind: "add", NewLine: 2, Text: "needle two"},
+			},
+		}}}},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{"a.txt": {Path: "a.txt", Lines: make([]wire.FileLine, 5)}}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.State.Width, m.State.Height = 120, 30
+	m.State.Color = true
+	typeSearch(m, "needle")
+	frame := Render(m.State)
+	if !strings.Contains(frame, "48;5;58m") || !strings.Contains(frame, "48;5;214m") {
+		t.Fatalf("two match tones missing:\n%q", frame)
 	}
 }

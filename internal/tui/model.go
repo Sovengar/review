@@ -5,7 +5,9 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 
 	"reviewcli.dev/review/internal/review"
 	"reviewcli.dev/review/internal/wire"
@@ -49,6 +51,12 @@ type State struct {
 	HiddenContent bool
 	HiddenQueue   bool
 	InfoLine      bool
+
+	SearchEditing bool
+	SearchActive  bool
+	SearchQuery   string
+	SearchInput   string
+	SearchIndex   int
 }
 
 type KeyMsg struct{ Key string }
@@ -73,6 +81,7 @@ type Model struct {
 	pendingSelection bool
 	commentScope     string
 	commentNav       bool
+	searchSaved      searchCursor
 }
 
 func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model, error) {
@@ -131,6 +140,14 @@ func (m *Model) Update(msg KeyMsg) bool {
 				m.State.EditorText += k
 			}
 		}
+		return false
+	}
+	if m.State.SearchEditing {
+		m.updateSearchInput(k)
+		return false
+	}
+	if k == "esc" && m.State.SearchActive {
+		m.clearSearch(true)
 		return false
 	}
 	switch k {
@@ -208,6 +225,12 @@ func (m *Model) Update(msg KeyMsg) bool {
 		if err := m.beginComment(wire.ScopeFile); err != nil {
 			m.State.Message = err.Error()
 		}
+	case "/":
+		m.startSearch()
+	case "n":
+		m.nextSearch(1)
+	case "N":
+		m.nextSearch(-1)
 	case "]":
 		m.gotoComment(1)
 	case "[":
@@ -253,6 +276,11 @@ func (m *Model) switchScope(scope string) {
 	m.State.Message = ""
 	m.cache = make(map[string]wire.File)
 	m.pendingSelection = false
+	m.State.SearchEditing = false
+	m.State.SearchActive = false
+	m.State.SearchQuery = ""
+	m.State.SearchInput = ""
+	m.State.SearchIndex = 0
 	if len(view.Files) == 0 {
 		m.State.File = wire.File{}
 		return
@@ -356,6 +384,182 @@ func (m *Model) gotoComment(d int) {
 	}
 	m.State.LineCursor = clamp(line, 0, maxInt(0, len(m.State.File.Lines)-1))
 	m.State.Message = fmt.Sprintf("comment %d/%d", next+1, n)
+}
+
+
+type searchMatch struct {
+	file, hunk int
+	line       int
+	side       string
+	text       string
+	start, end int
+	ordinal    int
+}
+
+// searchRanges returns match offsets for a Go regexp, falling back to a literal
+// substring when the pattern is not a valid regular expression.
+func searchRanges(text, query string) ([][2]int, bool) {
+	if query == "" {
+		return nil, false
+	}
+	re, err := regexp.Compile(query)
+	invalid := err != nil
+	var out [][2]int
+	if err == nil {
+		for _, m := range re.FindAllStringIndex(text, -1) {
+			if m[0] != m[1] {
+				out = append(out, [2]int{m[0], m[1]})
+			}
+		}
+		return out, false
+	}
+	for from := 0; from <= len(text); {
+		i := strings.Index(text[from:], query)
+		if i < 0 {
+			break
+		}
+		start := from + i
+		out = append(out, [2]int{start, start + len(query)})
+		from = start + len(query)
+	}
+	return out, invalid
+}
+
+func buildSearchMatches(view wire.View, query string) ([]searchMatch, bool) {
+	var out []searchMatch
+	invalid := false
+	for fi, f := range view.Files {
+		for hi, h := range f.Hunks {
+			for _, l := range h.Lines {
+				line, side := l.NewLine, wire.SideNew
+				if l.Kind == "del" {
+					line, side = l.OldLine, wire.SideOld
+				}
+				if line <= 0 {
+					continue
+				}
+				text := strings.ReplaceAll(l.Text, "\t", "    ")
+				ranges, bad := searchRanges(text, query)
+				invalid = invalid || bad
+				for _, r := range ranges {
+					out = append(out, searchMatch{file: fi, hunk: hi, line: line, side: side, text: text, start: r[0], end: r[1], ordinal: len(out)})
+				}
+			}
+		}
+	}
+	return out, invalid
+}
+
+func (m *Model) startSearch() {
+	m.searchSaved = searchCursor{file: m.State.FileCursor, line: m.State.LineCursor, hunk: m.State.HunkCursor, header: m.State.CursorHeader}
+	m.State.SearchEditing = true
+	m.State.SearchActive = false
+	m.State.SearchQuery = ""
+	m.State.SearchInput = ""
+	m.State.Message = ""
+}
+
+type searchCursor struct {
+	file, line, hunk int
+	header           bool
+}
+
+func (m *Model) updateSearchInput(k string) {
+	switch k {
+	case "esc", "ctrl-c":
+		m.clearSearch(true)
+	case "enter":
+		m.finishSearch()
+	case "backspace":
+		r := []rune(m.State.SearchInput)
+		if len(r) > 0 {
+			m.State.SearchInput = string(r[:len(r)-1])
+		}
+	default:
+		if len([]rune(k)) == 1 && k >= " " {
+			m.State.SearchInput += k
+		}
+	}
+}
+
+func (m *Model) clearSearch(restore bool) {
+	m.State.SearchEditing = false
+	m.State.SearchActive = false
+	m.State.SearchQuery = ""
+	m.State.SearchInput = ""
+	m.State.SearchIndex = 0
+	m.State.Message = ""
+	if restore {
+		m.State.FileCursor = m.searchSaved.file
+		if path := m.selectedPath(); path != "" {
+			_ = m.openPath(path)
+			m.pendingSelection = false
+		}
+		m.State.LineCursor = m.searchSaved.line
+		m.State.HunkCursor = m.searchSaved.hunk
+		m.State.CursorHeader = m.searchSaved.header
+		m.State.Message = ""
+	}
+}
+
+func (m *Model) finishSearch() {
+	query := m.State.SearchInput
+	if query == "" {
+		m.State.Message = "empty search"
+		return
+	}
+	m.State.SearchEditing = false
+	m.State.SearchActive = true
+	m.State.SearchQuery = query
+	matches, invalid := buildSearchMatches(m.State.View, query)
+	hint := ""
+	if invalid {
+		hint = " (invalid regex; searched literally)"
+	}
+	if len(matches) == 0 {
+		m.State.Message = "no match" + hint
+		return
+	}
+	m.State.SearchIndex = 0
+	m.jumpToSearchMatch(matches[0])
+	m.State.Message = fmt.Sprintf("match 1/%d%s", len(matches), hint)
+}
+
+func (m *Model) nextSearch(d int) {
+	if !m.State.SearchActive || m.State.SearchQuery == "" {
+		m.State.Message = "press / to search"
+		return
+	}
+	matches, invalid := buildSearchMatches(m.State.View, m.State.SearchQuery)
+	hint := ""
+	if invalid {
+		hint = " (invalid regex; searched literally)"
+	}
+	if len(matches) == 0 {
+		m.State.Message = "no match" + hint
+		return
+	}
+	m.State.SearchIndex = ((m.State.SearchIndex+d)%len(matches) + len(matches)) % len(matches)
+	m.jumpToSearchMatch(matches[m.State.SearchIndex])
+	m.State.Message = fmt.Sprintf("match %d/%d%s", m.State.SearchIndex+1, len(matches), hint)
+}
+
+func (m *Model) jumpToSearchMatch(match searchMatch) {
+	for i, f := range m.State.View.Files {
+		if i != match.file {
+			continue
+		}
+		m.State.FileCursor = i
+		if err := m.openPath(f.Path); err != nil {
+			m.State.Message = err.Error()
+			return
+		}
+		m.pendingSelection = false
+		break
+	}
+	m.State.HunkCursor = match.hunk
+	m.State.CursorHeader = false
+	m.State.LineCursor = maxInt(0, match.line-1)
 }
 
 func (m *Model) currentDiff() (wire.FileDiff, bool) {

@@ -96,6 +96,17 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Search the scope
+    Given the cockpit is showing a scope with changed files
+    When the reviewer presses / and enters a pattern
+    Then a valid Go regular expression is used, otherwise a literal substring
+    And an invalid regex searches literally and shows a hint instead of failing
+    And enter jumps to the first match in reading order across all hunks
+    And n and N move to the next and previous match, wrapping across files
+    And matches are highlighted with one tone and the current match with another
+    And no match says so in the footer without moving the cursor
+    And esc clears the search and restores the previous cursor
+
   Scenario: Navigate between comments
     Given the scope has comments across files and scopes
     When the reviewer presses ] or [

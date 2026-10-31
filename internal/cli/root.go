@@ -646,6 +646,8 @@ Cockpit keys:
   J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
   {/}            previous/next changed file
   g/G            first/last line of the content
+  /              search the scope; enter jumps, n/N move, esc clears
+  [ / ]          previous/next comment
   enter          open the selected file (selection loads automatically)
   c              comment on the line, or on the hunk header under the cursor
   C              comment on the whole file

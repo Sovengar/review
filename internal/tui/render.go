@@ -203,11 +203,11 @@ func keybindText(s State) string {
 	case s.Editor:
 		return "enter save · esc cancel · ctrl-j newline"
 	case s.Focus == PaneFiles:
-		return "j/k move · {/} file · enter open · e hide · E content · Q queue · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
+		return "j/k move · {/} file · enter open · e hide · E content · Q queue · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	case s.Focus == PaneQueue:
-		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
+		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	default:
-		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · O editor · e/E/Q panes · i info · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
+		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · {/} file · g/G first/last · c comment · C file comment · [/] comment · O editor · e/E/Q panes · i info · / n/N search · scope " + scopeSegment(s) + " · tab focus · s send · q quit"
 	}
 }
 
@@ -226,6 +226,11 @@ func keybindTitle(s State) string {
 
 func renderKeybindsBar(s State, cols, h int, t theme) []string {
 	text := keybindText(s)
+	if s.SearchEditing {
+		text = " /" + s.SearchInput + "▏  · enter search · esc cancel"
+	} else if s.SearchActive {
+		text = " /" + s.SearchQuery + "  · n/N next/previous · esc clear  ·  " + text
+	}
 	if s.Message != "" {
 		text = "! " + s.Message + "  ·  " + text
 	}
@@ -569,6 +574,17 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 	for _, f := range s.View.Files {
 		total += len(f.Hunks)
 	}
+	fileIdx := 0
+	for fi, f := range s.View.Files {
+		if f.Path == d.Path {
+			fileIdx = fi
+			break
+		}
+	}
+	var searchMatches []searchMatch
+	if s.SearchActive && s.SearchQuery != "" {
+		searchMatches, _ = buildSearchMatches(s.View, s.SearchQuery)
+	}
 	var out []contentLine
 	for hi, h := range d.Hunks {
 		if hi > 0 {
@@ -631,6 +647,15 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			}
 			gutter := t.fg(color).Render(fmt.Sprintf("%s %4s %4s %s", marker, oldNum, newNum, sign))
 			text := highlightLine(t, lexer, l.Text)
+			if len(searchMatches) > 0 {
+				ln, side := l.NewLine, wire.SideNew
+				if l.Kind == "del" {
+					ln, side = l.OldLine, wire.SideOld
+				}
+				if highlighted, ok := searchHighlightLine(t, l.Text, s, searchMatches, fileIdx, hi, ln, side); ok {
+					text = highlighted
+				}
+			}
 			inline := ""
 			ln, side := l.NewLine, wire.SideNew
 			if l.Kind == "del" {
@@ -648,6 +673,50 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 		}
 	}
 	return out
+}
+
+func searchHighlightLine(t theme, raw string, s State, matches []searchMatch, fileIdx, hunkIdx, line int, side string) (string, bool) {
+	text := strings.ReplaceAll(raw, "\t", "    ")
+	ranges, _ := searchRanges(text, s.SearchQuery)
+	if len(ranges) == 0 {
+		return "", false
+	}
+	// Map ranges on this line to the global match ordinals so the current
+	// match gets the brighter tone.
+	type span struct {
+		start, end int
+		current    bool
+	}
+	spans := make([]span, 0, len(ranges))
+	for _, r := range ranges {
+		cur := false
+		for _, m := range matches {
+			if m.file == fileIdx && m.hunk == hunkIdx && m.line == line && m.side == side && m.start == r[0] && m.end == r[1] {
+				cur = m.ordinal == s.SearchIndex
+				break
+			}
+		}
+		spans = append(spans, span{start: r[0], end: r[1], current: cur})
+	}
+	if !t.enabled {
+		return text, true
+	}
+	var b strings.Builder
+	pos := 0
+	for _, sp := range spans {
+		if sp.start < pos || sp.end > len(text) {
+			continue
+		}
+		b.WriteString(text[pos:sp.start])
+		bg := "58"
+		if sp.current {
+			bg = "214"
+		}
+		b.WriteString(lipgloss.NewStyle().Background(lipgloss.Color(bg)).Foreground(lipgloss.Color("16")).Render(text[sp.start:sp.end]))
+		pos = sp.end
+	}
+	b.WriteString(text[pos:])
+	return b.String(), true
 }
 
 func renderQueuePane(s State, w, h int, t theme) []string {

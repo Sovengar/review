@@ -743,3 +743,49 @@ func TestPTYDiffPresentationShowsHunksAndFileHeader(t *testing.T) {
 	p.write("q")
 	p.waitExit(5 * time.Second)
 }
+
+func TestPTYSearchCrossesAFileBoundary(t *testing.T) {
+	bin := buildReview(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	runGit(t, dir, "config", "user.name", "pty")
+	runGit(t, dir, "config", "user.email", "pty@example.com")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".review/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "alpha.txt"), []byte("keep needle alpha\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "beta.txt"), []byte("keep needle beta\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	if err := os.WriteFile(filepath.Join(dir, "alpha.txt"), []byte("keep needle alpha\nalpha change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "beta.txt"), []byte("keep needle beta\nbeta change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptysearch", "--handoff", handoff)
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  alpha.txt") && len(frameLines(f)) == 30
+	}, 5*time.Second)
+	p.write("/needle\r")
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  alpha.txt") && strings.Contains(f, "match 1/2")
+	}, 3*time.Second)
+	p.write("n")
+	frame := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  beta.txt") && strings.Contains(f, "match 2/2")
+	}, 3*time.Second)
+	if !strings.Contains(latestFrame(frame), "beta change") {
+		t.Fatalf("search did not select beta content:\n%s", latestFrame(frame))
+	}
+	p.write("q")
+	p.waitExit(5 * time.Second)
+}

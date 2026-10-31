@@ -1,0 +1,521 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"reviewcli.dev/review/internal/wire"
+)
+
+type contentLine struct {
+	text    string
+	current bool
+	bg      string
+}
+
+// Render is a pure projection of State. It always returns exactly Height lines
+// of exactly Width visible columns (after normalisation), so the frame can own
+// the alternate screen without leaking scrollback or wrapping.
+func Render(s State) string {
+	cols, rows := s.Width, s.Height
+	if cols <= 0 {
+		cols = 120
+	}
+	if rows <= 0 {
+		rows = 40
+	}
+	if cols < 10 {
+		cols = 10
+	}
+	if rows < 5 {
+		rows = 5
+	}
+	t := theme{enabled: s.Color}
+
+	editorH := 0
+	if s.Editor {
+		editorH = 6
+		if rows < 18 {
+			editorH = 4
+		}
+	}
+	bodyH := rows - 2 - editorH
+	if bodyH < 3 {
+		bodyH = 3
+		editorH = rows - 2 - bodyH
+		if editorH < 0 {
+			editorH = 0
+		}
+	}
+
+	filesW, queueW, contentW := paneWidths(cols)
+	files := renderFilesPane(s, filesW, bodyH, t)
+	content := renderContentPane(s, contentW, bodyH, t)
+	queue := renderQueuePane(s, queueW, bodyH, t)
+	body := make([]string, bodyH)
+	for i := 0; i < bodyH; i++ {
+		body[i] = files[i] + content[i] + queue[i]
+	}
+
+	lines := make([]string, 0, rows)
+	lines = append(lines, renderTitleBar(s, cols, t))
+	lines = append(lines, body...)
+	if editorH > 0 {
+		lines = append(lines, renderEditor(s, cols, editorH, t)...)
+	}
+	lines = append(lines, renderFooter(s, cols, t))
+	return normaliseFrame(lines, cols, rows)
+}
+
+func paneWidths(cols int) (files, queue, content int) {
+	if cols >= 60 {
+		files = cols / 4
+		queue = cols / 3
+		if files < 20 {
+			files = 20
+		}
+		if queue < 24 {
+			queue = 24
+		}
+		content = cols - files - queue
+		if content < 20 {
+			content = 20
+			files = (cols - content) / 2
+			queue = cols - content - files
+		}
+		return
+	}
+	files = cols / 3
+	queue = cols / 3
+	content = cols - files - queue
+	if content < 10 {
+		content = 10
+		files = (cols - content) / 2
+		queue = cols - content - files
+	}
+	return
+}
+
+func normaliseFrame(lines []string, cols, rows int) string {
+	out := make([]string, rows)
+	for i := 0; i < rows; i++ {
+		if i < len(lines) {
+			out[i] = fit(strings.ReplaceAll(lines[i], "\n", " "), cols)
+		} else {
+			out[i] = strings.Repeat(" ", cols)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func renderTitleBar(s State, cols int, t theme) string {
+	files, comments := len(s.View.Files), len(s.Comments)
+	scopeSel := s.Scope
+	title := fmt.Sprintf(" review  scope=%s  session=%s  %s → %s  files %d  comments %d ",
+		scopeSel, s.Session, shortRef(s.View.Refs.From), shortRef(s.View.Refs.To), files, comments)
+	return t.bold(cText).Render(fit(title, cols))
+}
+
+func shortRef(ref string) string {
+	if ref == "" {
+		return "-"
+	}
+	r := ref
+	r = strings.TrimPrefix(r, "refs/review/")
+	if len(r) > 24 {
+		r = r[:21] + "…"
+	}
+	return r
+}
+
+func renderFooter(s State, cols int, t theme) string {
+	var text string
+	if s.Message != "" {
+		text = " ! " + s.Message + "   keys: tab focus  j/k move  enter open  c comment  x delete  s send  q cancel"
+		text = t.fg(cError).Render(text)
+	} else {
+		text = " keys: tab focus  j/k move  enter open  c comment  x delete  s send  q cancel   scope: turn session workspace "
+		text = t.fg(cDim).Render(text)
+	}
+	return fit(text, cols)
+}
+
+func paneBox(content []string, w, h int, focused bool, t theme) []string {
+	if w < 4 {
+		w = 4
+	}
+	if h < 3 {
+		h = 3
+	}
+	innerW, innerH := w-2, h-2
+	rows := make([]string, innerH)
+	for i := 0; i < innerH; i++ {
+		if i < len(content) {
+			rows[i] = fit(content[i], innerW)
+		} else {
+			rows[i] = strings.Repeat(" ", innerW)
+		}
+	}
+	st := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(innerW).
+		Height(innerH)
+	if t.enabled {
+		color := cBorder
+		if focused {
+			color = cActive
+		}
+		st = st.BorderForeground(lipgloss.Color(color))
+	}
+	rendered := st.Render(strings.Join(rows, "\n"))
+	out := strings.Split(rendered, "\n")
+	for len(out) < h {
+		out = append(out, strings.Repeat(" ", w))
+	}
+	if len(out) > h {
+		out = out[:h]
+	}
+	for i := range out {
+		out[i] = fit(out[i], w)
+	}
+	return out
+}
+
+func renderFilesPane(s State, w, h int, t theme) []string {
+	innerH := h - 2
+	if innerH < 1 {
+		innerH = 1
+	}
+	changed := make(map[string]struct {
+		status string
+		add    int
+		del    int
+	})
+	for _, f := range s.View.Files {
+		changed[f.Path] = struct {
+			status string
+			add    int
+			del    int
+		}{f.Status, f.Additions, f.Deletions}
+	}
+	rows, selected := treeDisplay(s)
+	content := make([]string, 0, innerH)
+	content = append(content, t.bold(cFile).Render(fmt.Sprintf("files (%d)", len(s.Tree.Entries))))
+	visible := innerH - 1
+	if visible < 0 {
+		visible = 0
+	}
+	scroll := 0
+	if selected >= 0 && visible > 0 {
+		scroll = selected - visible/2
+	}
+	if scroll < 0 {
+		scroll = 0
+	}
+	if max := len(rows) - visible; max > 0 && scroll > max {
+		scroll = max
+	}
+	if len(rows) == 0 {
+		content = append(content, t.fg(cDim).Render("(no files)"))
+	}
+	for i := scroll; i < len(rows) && len(content) < innerH; i++ {
+		r := rows[i]
+		indent := strings.Repeat("  ", r.depth)
+		cursor := "  "
+		if !r.dir && i == selected {
+			cursor = t.fg(cMarker).Render("▸ ")
+		}
+		if r.dir {
+			content = append(content, t.fg(cFile).Render(cursor+indent+r.label))
+			continue
+		}
+		st := changed[r.path]
+		glyph, color := statusGlyph(st.status)
+		if st.status == "" {
+			color = cDim
+		}
+		marker := ""
+		switch r.kind {
+		case "binary":
+			marker = " [bin]"
+		case "tooLarge":
+			marker = " [large]"
+		}
+		stats := ""
+		if st.status != "" {
+			stats = fmt.Sprintf(" +%d -%d", st.add, st.del)
+		}
+		line := cursor + indent + t.fg(color).Render(glyph) + " " + t.fg(cText).Render(r.label) +
+			t.fg(cAdd).Render(stats) + t.fg(cDim).Render(marker)
+		content = append(content, line)
+	}
+	return paneBox(content, w, h, s.Focus == PaneFiles, t)
+}
+
+func statusGlyph(status string) (string, string) {
+	switch status {
+	case "added", "untracked":
+		return "A", cAdd
+	case "deleted":
+		return "D", cDel
+	case "renamed":
+		return "R", cHunk
+	case "modified":
+		return "M", cQueue
+	default:
+		return "·", cDim
+	}
+}
+
+func renderContentPane(s State, w, h int, t theme) []string {
+	innerH := h - 2
+	if innerH < 1 {
+		innerH = 1
+	}
+	if s.File.Path == "" {
+		return paneBox([]string{t.bold(cFile).Render("file"), t.fg(cDim).Render("select a file")}, w, h, s.Focus == PaneContent, t)
+	}
+	if s.File.Binary {
+		return paneBox([]string{
+			t.bold(cFile).Render("file  " + s.File.Path),
+			t.fg(cDel).Render("binary file — content unavailable, comments disabled"),
+		}, w, h, s.Focus == PaneContent, t)
+	}
+	if s.File.TooLarge {
+		return paneBox([]string{
+			t.bold(cFile).Render("file  " + s.File.Path),
+			t.fg(cDel).Render("file exceeds 1 MiB — content unavailable, comments disabled"),
+		}, w, h, s.Focus == PaneContent, t)
+	}
+
+	diff, isDiff := findDiff(s.View, s.File.Path)
+	title := "file  " + s.File.Path
+	var lines []contentLine
+	if isDiff && len(diff.Hunks) > 0 {
+		title = "diff  " + s.File.Path
+		lines = diffLines(s, diff, t)
+	} else {
+		lines = fileLines(s, t)
+	}
+	bodyH := innerH - 1
+	if bodyH < 0 {
+		bodyH = 0
+	}
+	currentIdx := 0
+	for i, l := range lines {
+		if l.current {
+			currentIdx = i
+			break
+		}
+	}
+	scroll := 0
+	if len(lines) > bodyH && bodyH > 0 {
+		scroll = currentIdx - bodyH/2
+		if scroll < 0 {
+			scroll = 0
+		}
+		if max := len(lines) - bodyH; max > 0 && scroll > max {
+			scroll = max
+		}
+	}
+	rangeInfo := ""
+	if len(lines) > bodyH && bodyH > 0 {
+		rangeInfo = fmt.Sprintf("  %d-%d/%d", scroll+1, minInt(scroll+bodyH, len(lines)), len(lines))
+	}
+	content := []string{t.bold(cFile).Render(title + rangeInfo)}
+	for i := scroll; i < len(lines) && len(content) < innerH; i++ {
+		l := lines[i]
+		bg := l.bg
+		if l.current {
+			bg = "24"
+		}
+		content = append(content, paintLine(l.text, w-2, bg, t.enabled))
+	}
+	if len(lines) == 0 {
+		content = append(content, t.fg(cDim).Render("(empty file)"))
+	}
+	return paneBox(content, w, h, s.Focus == PaneContent, t)
+}
+
+func fileLines(s State, t theme) []contentLine {
+	lexer := lexerFor(s.File.Path, s.File.Language)
+	out := make([]contentLine, 0, len(s.File.Lines))
+	for i, line := range s.File.Lines {
+		cur := i == s.LineCursor
+		marker := "  "
+		if cur {
+			marker = t.fg(cMarker).Render("▸ ")
+		}
+		num := t.fg(cDim).Render(fmt.Sprintf("%4d", line.N))
+		text := highlightLine(t, lexer, line.Text)
+		out = append(out, contentLine{text: marker + num + " " + text, current: cur})
+	}
+	return out
+}
+
+func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
+	lexer := lexerFor(d.Path, s.File.Language)
+	var out []contentLine
+	for _, h := range d.Hunks {
+		header := t.bold(cHunk).Render(h.Header)
+		out = append(out, contentLine{text: header, bg: "234"})
+		oldLine, newLine := h.OldStart, h.NewStart
+		for _, l := range h.Lines {
+			if l.OldLine > 0 {
+				oldLine = l.OldLine
+			}
+			if l.NewLine > 0 {
+				newLine = l.NewLine
+			}
+			oldNum, newNum := "", ""
+			cur := false
+			sign := " "
+			color, bg := cText, ""
+			switch l.Kind {
+			case "add":
+				newNum = fmt.Sprintf("%d", newLine)
+				sign = "+"
+				color, bg = cAdd, "22"
+				cur = newLine == s.LineCursor+1
+				newLine++
+			case "del":
+				oldNum = fmt.Sprintf("%d", oldLine)
+				sign = "-"
+				color, bg = cDel, "52"
+				cur = oldLine == s.LineCursor+1
+				oldLine++
+			default:
+				oldNum = fmt.Sprintf("%d", oldLine)
+				newNum = fmt.Sprintf("%d", newLine)
+				color = cText
+				cur = newLine == s.LineCursor+1
+				oldLine++
+				newLine++
+			}
+			marker := " "
+			if cur {
+				marker = "▸"
+			}
+			gutter := t.fg(color).Render(fmt.Sprintf("%s %4s %4s %s", marker, oldNum, newNum, sign))
+			text := highlightLine(t, lexer, l.Text)
+			out = append(out, contentLine{
+				text:    gutter + " " + text,
+				current: cur,
+				bg:      bg,
+			})
+		}
+	}
+	return out
+}
+
+func renderQueuePane(s State, w, h int, t theme) []string {
+	innerH := h - 2
+	if innerH < 1 {
+		innerH = 1
+	}
+	content := []string{t.bold(cQueue).Render(fmt.Sprintf("queue (%d)", len(s.Comments)))}
+	visible := innerH - 1
+	scroll := 0
+	if visible > 0 {
+		scroll = s.QueueCursor - visible/2
+	}
+	if scroll < 0 {
+		scroll = 0
+	}
+	if max := len(s.Comments) - visible; max > 0 && scroll > max {
+		scroll = max
+	}
+	if len(s.Comments) == 0 {
+		content = append(content, t.fg(cDim).Render("(no comments)"))
+	}
+	for i := scroll; i < len(s.Comments) && len(content) < innerH; i++ {
+		c := s.Comments[i]
+		cursor := "  "
+		if i == s.QueueCursor {
+			cursor = t.fg(cMarker).Render("▸ ")
+		}
+		badge := "[" + c.State + "]"
+		color := cPending
+		switch c.State {
+		case "stale":
+			color = cStale
+		case "sent", "resolved":
+			color = cSent
+		}
+		line := cursor + t.fg(color).Render(badge) + " " +
+			t.fg(cText).Render(fmt.Sprintf("%s:%d", c.Path, c.StartLine))
+		if c.Body != "" {
+			line += t.fg(cDim).Render("  " + c.Body)
+		}
+		content = append(content, line)
+	}
+	return paneBox(content, w, h, s.Focus == PaneQueue, t)
+}
+
+func renderEditor(s State, cols, h int, t theme) []string {
+	innerW := cols - 2
+	if innerW < 1 {
+		innerW = 1
+	}
+	innerH := h - 2
+	if innerH < 1 {
+		innerH = 1
+	}
+	content := []string{t.bold(cQueue).Render(fmt.Sprintf("comment  %s:%d", s.File.Path, s.LineCursor+1))}
+	wrapped := wrapEditorText(s.EditorText, innerW)
+	if len(wrapped) == 0 {
+		wrapped = []string{""}
+	}
+	start := 0
+	avail := innerH - 1
+	if avail < 1 {
+		avail = 1
+	}
+	if len(wrapped) > avail {
+		start = len(wrapped) - avail
+	}
+	for i := start; i < len(wrapped) && len(content) < innerH; i++ {
+		line := wrapped[i]
+		if i == len(wrapped)-1 {
+			line += t.fg(cActive).Render("▏")
+		}
+		content = append(content, line)
+	}
+	return paneBox(content, cols, h, true, t)
+}
+
+func wrapEditorText(text string, width int) []string {
+	if width < 1 {
+		width = 1
+	}
+	raw := strings.Split(text, "\n")
+	var out []string
+	for _, line := range raw {
+		line = strings.ReplaceAll(line, "\t", "    ")
+		for ansi.StringWidth(line) > width {
+			out = append(out, ansi.Truncate(line, width, ""))
+			line = ansi.TruncateLeft(line, width, "")
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func findDiff(v wire.View, path string) (wire.FileDiff, bool) {
+	for _, f := range v.Files {
+		if f.Path == path {
+			return f, true
+		}
+	}
+	return wire.FileDiff{}, false
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

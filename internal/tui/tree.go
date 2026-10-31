@@ -1,0 +1,98 @@
+package tui
+
+import (
+	"sort"
+	"strings"
+
+	"reviewcli.dev/review/internal/wire"
+)
+
+type treeRow struct {
+	label      string
+	path       string
+	depth      int
+	dir        bool
+	entryIndex int
+	kind       string
+}
+
+type treeNode struct {
+	name       string
+	path       string
+	dir        bool
+	entryIndex int
+	kind       string
+	children   []*treeNode
+}
+
+func buildTree(entries []wire.TreeEntry) *treeNode {
+	root := &treeNode{dir: true}
+	for i, e := range entries {
+		parts := strings.Split(strings.Trim(e.Path, "/"), "/")
+		cur := root
+		for j, part := range parts {
+			last := j == len(parts)-1
+			var child *treeNode
+			for _, c := range cur.children {
+				if c.name == part && c.dir == !last {
+					child = c
+					break
+				}
+			}
+			if child == nil {
+				child = &treeNode{name: part, dir: !last, entryIndex: -1}
+				child.path = strings.Join(parts[:j+1], "/")
+				cur.children = append(cur.children, child)
+			}
+			cur = child
+			if last {
+				cur.entryIndex = i
+				cur.kind = e.Kind
+			}
+		}
+	}
+	sortTree(root)
+	return root
+}
+
+func sortTree(n *treeNode) {
+	sort.SliceStable(n.children, func(i, j int) bool {
+		a, b := n.children[i], n.children[j]
+		if a.dir != b.dir {
+			return a.dir
+		}
+		return a.name < b.name
+	})
+	for _, c := range n.children {
+		sortTree(c)
+	}
+}
+
+func flattenTree(root *treeNode) []treeRow {
+	var rows []treeRow
+	var walk func(n *treeNode, depth int)
+	walk = func(n *treeNode, depth int) {
+		for _, c := range n.children {
+			if c.dir {
+				rows = append(rows, treeRow{label: c.name + "/", path: c.path, depth: depth, dir: true, entryIndex: -1})
+				walk(c, depth+1)
+				continue
+			}
+			rows = append(rows, treeRow{label: c.name, path: c.path, depth: depth, entryIndex: c.entryIndex, kind: c.kind})
+		}
+	}
+	walk(root, 0)
+	return rows
+}
+
+func treeDisplay(s State) ([]treeRow, int) {
+	rows := flattenTree(buildTree(s.Tree.Entries))
+	selected := -1
+	for i, r := range rows {
+		if !r.dir && r.entryIndex == s.FileCursor {
+			selected = i
+			break
+		}
+	}
+	return rows, selected
+}

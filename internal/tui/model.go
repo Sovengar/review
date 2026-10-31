@@ -5,7 +5,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 
 	"reviewcli.dev/review/internal/review"
 	"reviewcli.dev/review/internal/wire"
@@ -34,6 +33,12 @@ type State struct {
 	Editor      bool
 	EditorText  string
 	Message     string
+
+	// Width and Height are the terminal size the frame must fill exactly.
+	Width  int
+	Height int
+	// Color is false under NO_COLOR or TERM=dumb; the frame stays aligned.
+	Color bool
 }
 
 type KeyMsg struct{ Key string }
@@ -93,6 +98,8 @@ func (m *Model) Update(msg KeyMsg) bool {
 		case "esc":
 			m.State.Editor = false
 			m.State.EditorText = ""
+		case "newline", "ctrl-j":
+			m.State.EditorText += "\n"
 		case "enter":
 			if err := m.commitEditor(); err != nil {
 				m.State.Message = err.Error()
@@ -262,142 +269,4 @@ func (m *Model) reloadComments() {
 	if m.State.QueueCursor >= len(m.State.Comments) {
 		m.State.QueueCursor = maxInt(0, len(m.State.Comments)-1)
 	}
-}
-
-// Render is a pure projection of State.
-func Render(s State) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "review  scope=%s  session=%s\n", s.Scope, s.Session)
-	fmt.Fprintf(&b, "%s -> %s\n\n", s.View.Refs.From, s.View.Refs.To)
-	b.WriteString(renderScope(s))
-	b.WriteString("\n")
-	b.WriteString(renderFiles(s))
-	b.WriteString("\n")
-	b.WriteString(renderContent(s))
-	b.WriteString("\n")
-	b.WriteString(renderQueue(s))
-	if s.Editor {
-		fmt.Fprintf(&b, "\ncomment (%s:%d): %s\n", s.File.Path, s.LineCursor+1, s.EditorText)
-	}
-	if s.Message != "" {
-		fmt.Fprintf(&b, "\n%s\n", s.Message)
-	}
-	b.WriteString("\nkeys: tab focus  j/k move  enter open  c comment  x delete  s send  q cancel\n")
-	return b.String()
-}
-
-func paneTitle(name string, s State, pane Pane) string {
-	if s.Focus == pane {
-		return "[" + name + "]"
-	}
-	return name
-}
-
-func renderScope(s State) string {
-	var b strings.Builder
-	b.WriteString(paneTitle("scope", s, PaneScopes) + "\n")
-	for _, scope := range []string{"turn", "session", "workspace"} {
-		mark := "  "
-		if scope == s.Scope {
-			mark = "› "
-		}
-		b.WriteString(mark + scope + "\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func renderFiles(s State) string {
-	var b strings.Builder
-	b.WriteString(paneTitle("files", s, PaneFiles) + "\n")
-	if len(s.Tree.Entries) == 0 {
-		b.WriteString("(no files)\n")
-	}
-	changed := map[string]wire.FileDiff{}
-	for _, f := range s.View.Files {
-		changed[f.Path] = f
-	}
-	for i, e := range s.Tree.Entries {
-		mark := "  "
-		if i == s.FileCursor {
-			mark = "› "
-		}
-		status := ""
-		if f, ok := changed[e.Path]; ok {
-			status = " [" + f.Status + "]"
-		}
-		kind := ""
-		if e.Kind != "file" {
-			kind = " <" + e.Kind + ">"
-		}
-		b.WriteString(fmt.Sprintf("%s%s%s%s\n", mark, e.Path, status, kind))
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func renderContent(s State) string {
-	var b strings.Builder
-	b.WriteString(paneTitle("content", s, PaneContent) + "\n")
-	if s.File.Path == "" {
-		b.WriteString("select a file\n")
-		return strings.TrimRight(b.String(), "\n")
-	}
-	if s.File.Binary {
-		b.WriteString("binary file — content unavailable, comments disabled\n")
-		return strings.TrimRight(b.String(), "\n")
-	}
-	if s.File.TooLarge {
-		b.WriteString("file exceeds 1 MiB — content unavailable, comments disabled\n")
-		return strings.TrimRight(b.String(), "\n")
-	}
-	diff, isDiff := findDiff(s.View, s.File.Path)
-	if isDiff && len(diff.Hunks) > 0 {
-		for _, h := range diff.Hunks {
-			b.WriteString(h.Header + "\n")
-			for _, l := range h.Lines {
-				prefix := " "
-				switch l.Kind {
-				case "add":
-					prefix = "+"
-				case "del":
-					prefix = "-"
-				}
-				b.WriteString(prefix + l.Text + "\n")
-			}
-		}
-		return strings.TrimRight(b.String(), "\n")
-	}
-	for i, line := range s.File.Lines {
-		mark := " "
-		if i == s.LineCursor {
-			mark = "›"
-		}
-		b.WriteString(fmt.Sprintf("%s%4d %s\n", mark, line.N, line.Text))
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func findDiff(v wire.View, path string) (wire.FileDiff, bool) {
-	for _, f := range v.Files {
-		if f.Path == path {
-			return f, true
-		}
-	}
-	return wire.FileDiff{}, false
-}
-
-func renderQueue(s State) string {
-	var b strings.Builder
-	b.WriteString(paneTitle(fmt.Sprintf("queue (%d)", len(s.Comments)), s, PaneQueue) + "\n")
-	if len(s.Comments) == 0 {
-		b.WriteString("(no comments)\n")
-		return strings.TrimRight(b.String(), "\n")
-	}
-	for i, c := range s.Comments {
-		mark := "  "
-		if i == s.QueueCursor {
-			mark = "› "
-		}
-		b.WriteString(fmt.Sprintf("%s[%s] %s:%d-%d %s\n", mark, c.State, c.Path, c.StartLine, c.EndLine, c.Body))
-	}
-	return strings.TrimRight(b.String(), "\n")
 }

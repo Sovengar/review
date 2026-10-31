@@ -1,0 +1,397 @@
+package tui
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/sys/unix"
+)
+
+type ptySession struct {
+	t       *testing.T
+	master  *os.File
+	mu      sync.Mutex
+	out     bytes.Buffer
+	updated chan struct{}
+	exited  chan struct{}
+	waitErr error
+}
+
+func startPTY(t *testing.T, dir string, cols, rows int, env []string, name string, args ...string) *ptySession {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatalf("open /dev/ptmx: %v", err)
+	}
+	fd := int(master.Fd())
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatalf("unlock pty: %v", err)
+	}
+	ptn, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+	if err != nil {
+		t.Fatalf("pty number: %v", err)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", ptn), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatalf("open pty slave: %v", err)
+	}
+	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(rows), Col: uint16(cols)}); err != nil {
+		t.Fatalf("set pty size: %v", err)
+	}
+
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	_ = slave.Close()
+
+	p := &ptySession{t: t, master: master, updated: make(chan struct{}, 1), exited: make(chan struct{})}
+	go p.readLoop()
+	go func() {
+		p.waitErr = cmd.Wait()
+		close(p.exited)
+	}()
+	t.Cleanup(func() {
+		_ = master.Close()
+		select {
+		case <-p.exited:
+		case <-time.After(2 * time.Second):
+			_ = cmd.Process.Kill()
+		}
+	})
+	return p
+}
+
+func (p *ptySession) readLoop() {
+	buf := make([]byte, 4096)
+	for {
+		n, err := p.master.Read(buf)
+		if n > 0 {
+			p.mu.Lock()
+			p.out.Write(buf[:n])
+			p.mu.Unlock()
+			select {
+			case p.updated <- struct{}{}:
+			default:
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (p *ptySession) transcript() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.out.String()
+}
+
+func (p *ptySession) waitFor(pred func(string) bool, timeout time.Duration) string {
+	p.t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		s := p.transcript()
+		if pred(s) {
+			return s
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			p.t.Fatalf("timed out waiting for terminal output; got %q", tail(s, 500))
+		}
+		if remaining > 20*time.Millisecond {
+			remaining = 20 * time.Millisecond
+		}
+		select {
+		case <-p.updated:
+		case <-time.After(remaining):
+		}
+	}
+}
+
+func (p *ptySession) waitExit(timeout time.Duration) {
+	p.t.Helper()
+	select {
+	case <-p.exited:
+	case <-time.After(timeout):
+		p.t.Fatalf("child did not exit")
+	}
+	if p.waitErr != nil {
+		p.t.Fatalf("child exited: %v", p.waitErr)
+	}
+}
+
+func (p *ptySession) write(s string) {
+	p.t.Helper()
+	if _, err := p.master.Write([]byte(s)); err != nil {
+		p.t.Fatalf("write key %q: %v", s, err)
+	}
+}
+
+func (p *ptySession) resize(cols, rows int) {
+	p.t.Helper()
+	if err := unix.IoctlSetWinsize(int(p.master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(rows), Col: uint16(cols)}); err != nil {
+		p.t.Fatalf("resize: %v", err)
+	}
+}
+
+func latestFrame(out string) string {
+	parts := strings.Split(out, "\x1b[H")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-1]
+}
+
+func frameLines(frame string) []string {
+	frame = strings.TrimSuffix(frame, "\r")
+	lines := strings.Split(frame, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	}
+	return lines
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[len(s)-n:]
+}
+
+func buildReview(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "review")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOPROXY=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build review: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func ptyRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	runGit(t, dir, "config", "user.name", "pty")
+	runGit(t, dir, "config", "user.email", "pty@example.com")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".review/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "src", "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"src/main.go":          "package main\n\nfunc main() {\n\tprintln(\"one\")\n}\n",
+		"src/nested/deep.go":   "package nested\n\nvar Deep = 1\n",
+		"docs/readme.md":       "# demo\n\nold text\n",
+		"src/unchanged.go.txt": "not changed\n",
+	}
+	for p, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "initial")
+	for p, content := range map[string]string{
+		"src/main.go":        "package main\n\nfunc main() {\n\tprintln(\"two\")\n\tprintln(\"three\")\n}\n",
+		"src/nested/deep.go": "package nested\n\nvar Deep = 2\n",
+		"docs/readme.md":     "# demo\n\nnew text\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func assertFrame(t *testing.T, frame string, cols, rows int) {
+	t.Helper()
+	lines := frameLines(frame)
+	if len(lines) != rows {
+		t.Fatalf("frame has %d lines, want %d\n%s", len(lines), rows, frame)
+	}
+	for i, line := range lines {
+		if w := lipgloss.Width(line); w > cols {
+			t.Fatalf("line %d width %d > cols %d: %q", i, w, cols, line)
+		}
+	}
+	for _, title := range []string{"files", "diff", "queue"} {
+		if !strings.Contains(frame, title) {
+			t.Fatalf("frame missing pane title %q\n%s", title, frame)
+		}
+	}
+}
+
+func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	handoff := filepath.Join(dir, "handoff.json")
+
+	// Seed a pending comment so the queue pane has real content.
+	scopeCmd := exec.Command(bin, "scope", "workspace", "--session", "pty")
+	scopeCmd.Dir = dir
+	scopeCmd.Env = append(os.Environ(), "GOPROXY=off")
+	scopeOut, err := scopeCmd.Output()
+	if err != nil {
+		t.Fatalf("scope: %v", err)
+	}
+	var view struct {
+		Refs struct {
+			To string `json:"to"`
+		} `json:"refs"`
+	}
+	if err := json.Unmarshal(scopeOut, &view); err != nil {
+		t.Fatalf("parse scope: %v\n%s", err, scopeOut)
+	}
+	commentCmd := exec.Command(bin, "comment", "add", "--session", "pty", "--path", "src/main.go",
+		"--ref", view.Refs.To, "--start", "2", "--body", "please explain this")
+	commentCmd.Dir = dir
+	commentCmd.Env = append(os.Environ(), "GOPROXY=off")
+	if out, err := commentCmd.CombinedOutput(); err != nil {
+		t.Fatalf("comment add: %v\n%s", err, out)
+	}
+
+	script := `"$1" tui --scope workspace --session pty --handoff "$2"; stty -a`
+	p := startPTY(t, dir, 120, 40, []string{"TERM=xterm-256color"}, "sh", "-c", script, "sh", bin, handoff)
+
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "files") && len(frameLines(f)) == 40
+	}, 5*time.Second)
+
+	frame := latestFrame(p.transcript())
+	assertFrame(t, frame, 120, 40)
+	if strings.Count(frame, "\x1b[38;") == 0 {
+		t.Fatalf("no 256-colour sequences in frame:\n%s", frame)
+	}
+	if !strings.Contains(frame, "please") || !strings.Contains(frame, "[stale]") {
+		t.Fatalf("queue body or state badge missing:\n%s", frame)
+	}
+	if !strings.Contains(frame, "src/") || !strings.Contains(frame, "nested/") {
+		t.Fatalf("files pane is not a nested tree:\n%s", frame)
+	}
+
+	// Focus switch must restyle the frame.
+	before := latestFrame(p.transcript())
+	p.write("\t")
+	after := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return f != "" && f != before && len(frameLines(f)) == 40
+	}, 2*time.Second)
+	if latestFrame(after) == before {
+		t.Fatal("focus switch did not change the rendered frame")
+	}
+
+	// Resize must re-layout to the new exact dimensions.
+	p.resize(80, 24)
+	resized := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return len(frameLines(f)) == 24 && strings.Contains(f, "files")
+	}, 5*time.Second)
+	assertFrame(t, latestFrame(resized), 80, 24)
+	if strings.Count(latestFrame(resized), "\x1b[38;") == 0 {
+		t.Fatal("resized frame lost colour")
+	}
+
+	// q writes the handoff, leaves the alternate screen and restores termios.
+	p.write("q")
+	p.waitExit(5 * time.Second)
+	out := p.transcript()
+	if !strings.Contains(out, "\x1b[?1049h") || !strings.Contains(out, "\x1b[?1049l") {
+		t.Fatal("alternate screen was not entered and left")
+	}
+	restored := regexp.MustCompile(`(?m)^isig\s+icanon\b.*\becho\b`).FindString(out)
+	if restored == "" {
+		t.Fatalf("terminal was not restored to cooked mode:\n%s", tail(out, 1200))
+	}
+	if _, err := os.Stat(handoff); err != nil {
+		t.Fatalf("handoff not written: %v", err)
+	}
+
+	// 120x40 frame for the report, ANSI stripped below in the test log only.
+	t.Logf("captured 120x40 frame:\n%s", stripANSIForLog(strings.Join(frameLines(frame), "\n")))
+}
+
+func TestPTYNoColorAndDumbTermStayAlignedAndMonochrome(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	for _, tc := range []struct {
+		name string
+		env  []string
+	}{
+		{name: "NO_COLOR", env: []string{"TERM=xterm-256color", "NO_COLOR=1"}},
+		{name: "TERM_dumb", env: []string{"TERM=dumb"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handoff := filepath.Join(t.TempDir(), "handoff.json")
+			p := startPTY(t, dir, 80, 24, tc.env, bin, "tui", "--scope", "workspace", "--session", "pty", "--handoff", handoff)
+			p.waitFor(func(s string) bool {
+				f := latestFrame(s)
+				return strings.Contains(f, "files") && len(frameLines(f)) == 24
+			}, 5*time.Second)
+			frame := latestFrame(p.transcript())
+			assertFrame(t, frame, 80, 24)
+			if strings.Count(frame, "\x1b[38;") != 0 {
+				t.Fatalf("monochrome frame contains colour:\n%q", frame)
+			}
+			p.write("q")
+			p.waitExit(5 * time.Second)
+		})
+	}
+}
+
+func stripANSIForLog(s string) string {
+	var b strings.Builder
+	inESC := false
+	for _, r := range s {
+		if inESC {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				inESC = false
+			}
+			continue
+		}
+		if r == 0x1b {
+			inESC = true
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}

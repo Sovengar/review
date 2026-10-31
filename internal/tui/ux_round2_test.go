@@ -233,3 +233,51 @@ func TestHunkAndFileNavigationWraps(t *testing.T) {
 		t.Fatalf("G line=%d", m.State.LineCursor)
 	}
 }
+
+func TestContextSensitiveCommentScopes(t *testing.T) {
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{
+			Header: "@@ -1,2 +1,3 @@", OldStart: 1, NewStart: 1, Fingerprint: "fp-x",
+		}}}},
+	}
+	svc := &fakeService{view: view, files: map[string]wire.File{
+		"a.txt": {Path: "a.txt", Lines: []wire.FileLine{{N: 1, Text: "one"}, {N: 2, Text: "two"}}},
+	}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.State.Focus = PaneContent
+	m.State.LineCursor = 1
+	m.Update(KeyMsg{Key: "c"})
+	for _, r := range "line" {
+		m.Update(KeyMsg{Key: string(r)})
+	}
+	m.Update(KeyMsg{Key: "enter"})
+	if len(svc.added) != 1 || svc.added[0].Scope != wire.ScopeLine || svc.added[0].StartLine != 2 {
+		t.Fatalf("line comment input=%+v", svc.added)
+	}
+
+	m.Update(KeyMsg{Key: "n"})
+	if !m.State.CursorHeader {
+		t.Fatal("n did not put the cursor on the hunk header")
+	}
+	m.Update(KeyMsg{Key: "c"})
+	for _, r := range "hunk" {
+		m.Update(KeyMsg{Key: string(r)})
+	}
+	m.Update(KeyMsg{Key: "enter"})
+	if len(svc.added) != 2 || svc.added[1].Scope != wire.ScopeHunk || svc.added[1].HunkFingerprint != "fp-x" {
+		t.Fatalf("hunk comment input=%+v", svc.added)
+	}
+
+	m.Update(KeyMsg{Key: "C"})
+	for _, r := range "file" {
+		m.Update(KeyMsg{Key: string(r)})
+	}
+	m.Update(KeyMsg{Key: "enter"})
+	if len(svc.added) != 3 || svc.added[2].Scope != wire.ScopeFile || svc.added[2].StartLine != 0 || svc.added[2].EndLine != 0 {
+		t.Fatalf("file comment input=%+v", svc.added)
+	}
+}

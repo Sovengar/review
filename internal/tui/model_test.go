@@ -83,7 +83,7 @@ func TestBinaryAndOversizedFilesShowMessageAndCannotComment(t *testing.T) {
 	if !strings.Contains(Render(m.State), "binary file") {
 		t.Fatal("binary message missing")
 	}
-	if err := m.beginComment(); err == nil {
+	if err := m.beginComment(wire.ScopeLine); err == nil {
 		t.Fatal("binary comment allowed")
 	}
 	m.State.FileCursor = 1
@@ -91,7 +91,7 @@ func TestBinaryAndOversizedFilesShowMessageAndCannotComment(t *testing.T) {
 	if !strings.Contains(Render(m.State), "1 MiB") {
 		t.Fatal("oversize message missing")
 	}
-	if err := m.beginComment(); err == nil {
+	if err := m.beginComment(wire.ScopeLine); err == nil {
 		t.Fatal("oversized comment allowed")
 	}
 	if len(svc.added) != 0 {

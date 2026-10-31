@@ -34,8 +34,9 @@ type State struct {
 	Editor      bool
 	EditorText  string
 	Message     string
-	LoadError   string
-	HunkCursor  int
+	LoadError    string
+	HunkCursor   int
+	CursorHeader bool
 
 	// Width and Height are the terminal size the frame must fill exactly.
 	Width  int
@@ -64,6 +65,7 @@ type Model struct {
 
 	cache            map[string]wire.File
 	pendingSelection bool
+	commentScope     string
 }
 
 func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model, error) {
@@ -154,10 +156,12 @@ func (m *Model) Update(msg KeyMsg) bool {
 	case "home", "g":
 		if m.State.Focus == PaneContent || k == "g" {
 			m.State.LineCursor = 0
+			m.State.CursorHeader = false
 		}
 	case "end", "G":
 		if m.State.Focus == PaneContent || k == "G" {
 			m.State.LineCursor = maxInt(0, len(m.State.File.Lines)-1)
+			m.State.CursorHeader = false
 		}
 	case "n":
 		m.gotoHunk(1)
@@ -172,7 +176,15 @@ func (m *Model) Update(msg KeyMsg) bool {
 			m.LoadSelection()
 		}
 	case "c":
-		if err := m.beginComment(); err != nil {
+		scope := wire.ScopeLine
+		if m.State.Focus == PaneContent && m.State.CursorHeader {
+			scope = wire.ScopeHunk
+		}
+		if err := m.beginComment(scope); err != nil {
+			m.State.Message = err.Error()
+		}
+	case "C":
+		if err := m.beginComment(wire.ScopeFile); err != nil {
 			m.State.Message = err.Error()
 		}
 	case "x", "delete":
@@ -205,6 +217,7 @@ func (m *Model) gotoFile(d int) {
 	}
 	m.pendingSelection = false
 	m.State.HunkCursor = 0
+	m.State.CursorHeader = false
 }
 
 func (m *Model) fileWithHunks(from, step int) int {
@@ -240,12 +253,14 @@ func (m *Model) gotoHunk(d int) {
 			return
 		}
 		m.State.LineCursor = maxInt(0, diff.Hunks[0].NewStart-1)
+		m.State.CursorHeader = true
 		return
 	}
 	next := m.State.HunkCursor + d
 	if next >= 0 && next < len(diff.Hunks) {
 		m.State.HunkCursor = next
 		m.State.LineCursor = maxInt(0, diff.Hunks[next].NewStart-1)
+		m.State.CursorHeader = true
 		return
 	}
 	// Cross into the next/previous changed file with hunks.
@@ -253,6 +268,7 @@ func (m *Model) gotoHunk(d int) {
 	if idx < 0 || idx == m.State.FileCursor {
 		m.State.HunkCursor = clamp(m.State.HunkCursor+d, 0, len(diff.Hunks)-1)
 		m.State.LineCursor = maxInt(0, diff.Hunks[m.State.HunkCursor].NewStart-1)
+		m.State.CursorHeader = true
 		return
 	}
 	m.State.FileCursor = idx
@@ -271,6 +287,7 @@ func (m *Model) gotoHunk(d int) {
 		m.State.HunkCursor = len(nd.Hunks) - 1
 	}
 	m.State.LineCursor = maxInt(0, nd.Hunks[m.State.HunkCursor].NewStart-1)
+	m.State.CursorHeader = true
 }
 
 func (m *Model) View() string { return Render(m.State) }
@@ -284,6 +301,7 @@ func (m *Model) move(d int) {
 		m.State.FileCursor = clamp(m.State.FileCursor+d, 0, len(m.State.View.Files)-1)
 		m.markSelection()
 	case PaneContent:
+		m.State.CursorHeader = false
 		m.State.LineCursor = clamp(m.State.LineCursor+d, 0, maxInt(0, len(m.State.File.Lines)-1))
 	case PaneQueue:
 		if len(m.State.Comments) == 0 {
@@ -370,6 +388,7 @@ func (m *Model) openPath(path string) error {
 	if cached, ok := m.cache[key]; ok {
 		m.State.File = cached
 		m.State.LineCursor = 0
+		m.State.CursorHeader = false
 		m.State.Message = ""
 		return nil
 	}
@@ -381,6 +400,7 @@ func (m *Model) openPath(path string) error {
 	m.State.File.Side = side
 	m.cache[key] = file
 	m.State.LineCursor = 0
+	m.State.CursorHeader = false
 	if file.Binary {
 		m.State.Message = "binary file: listed but not commentable"
 	} else if file.TooLarge {
@@ -391,36 +411,65 @@ func (m *Model) openPath(path string) error {
 	return nil
 }
 
-func (m *Model) beginComment() error {
+func (m *Model) beginComment(scope string) error {
 	if m.State.File.Path == "" {
 		return fmt.Errorf("open a file first")
 	}
 	if m.State.File.Binary || m.State.File.TooLarge {
 		return fmt.Errorf("this file is not commentable")
 	}
-	if len(m.State.File.Lines) == 0 {
+	if scope != wire.ScopeFile && len(m.State.File.Lines) == 0 {
 		return fmt.Errorf("file is empty")
 	}
+	m.commentScope = scope
 	m.State.Editor = true
 	m.State.EditorText = ""
 	return nil
 }
 
 func (m *Model) commitEditor() error {
-	line := m.State.LineCursor + 1
-	if line < 1 {
-		line = 1
+	scope := m.commentScope
+	if scope == "" {
+		scope = wire.ScopeLine
 	}
-	_, err := m.Service.AddComment(review.CommentInput{
-		Path: m.State.File.Path, Side: wire.SideNew,
-		StartLine: line, EndLine: line,
-		SnapshotRef: m.State.View.Refs.To, Body: m.State.EditorText,
-	})
-	if err != nil {
+	in := review.CommentInput{
+		Path: m.State.File.Path, Side: m.State.File.Side,
+		Scope: scope, SnapshotRef: m.State.View.Refs.To, Body: m.State.EditorText,
+	}
+	switch scope {
+	case wire.ScopeFile:
+		// A file comment has no line range and no hunk fingerprint.
+	case wire.ScopeHunk:
+		d, ok := m.currentDiff()
+		if !ok || len(d.Hunks) == 0 || m.State.HunkCursor >= len(d.Hunks) {
+			return fmt.Errorf("no hunk under the cursor")
+		}
+		h := d.Hunks[m.State.HunkCursor]
+		in.HunkFingerprint = h.Fingerprint
+		in.StartLine = h.NewStart
+		in.EndLine = hunkEndLine(h)
+	default:
+		line := m.State.LineCursor + 1
+		if line < 1 {
+			line = 1
+		}
+		in.StartLine, in.EndLine = line, line
+	}
+	if _, err := m.Service.AddComment(in); err != nil {
 		return err
 	}
 	m.reloadComments()
 	return nil
+}
+
+func hunkEndLine(h wire.Hunk) int {
+	end := h.NewStart
+	for _, l := range h.Lines {
+		if l.NewLine > end {
+			end = l.NewLine
+		}
+	}
+	return end
 }
 
 func (m *Model) reloadComments() {

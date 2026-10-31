@@ -544,3 +544,33 @@ func TestPTYHunkNavigationMovesBetweenHunks(t *testing.T) {
 	p.write("q")
 	p.waitExit(5 * time.Second)
 }
+
+func TestPTYFileCommentBadgeInQueue(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+	p := startPTY(t, dir, 140, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty6", "--handoff", handoff)
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 34
+	}, 5*time.Second)
+	p.write("C")
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "comment  docs/readme.md") && len(frameLines(f)) == 34
+	}, 3*time.Second)
+	p.write("fn")
+	p.write("\r")
+	frame := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "queue (1)") && len(frameLines(f)) == 34
+	}, 3*time.Second)
+	if !strings.Contains(latestFrame(frame), "[pending]") || !strings.Contains(latestFrame(frame), "[file]") || !strings.Contains(latestFrame(frame), "fn") {
+		t.Fatalf("file comment badge/body missing from queue:\n%s", latestFrame(frame))
+	}
+	if !strings.Contains(latestFrame(frame), "docs/readme.md") {
+		t.Fatalf("file comment not anchored to the path:\n%s", latestFrame(frame))
+	}
+	p.write("q")
+	p.waitExit(5 * time.Second)
+}

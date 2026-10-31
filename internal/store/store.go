@@ -116,8 +116,20 @@ func validComment(c wire.Comment) error {
 	if c.Body == "" {
 		return errors.New("comment body must not be empty")
 	}
-	if c.Session == "" || c.Path == "" || c.StartLine <= 0 || c.EndLine < c.StartLine {
-		return errors.New("comment needs session, path and a valid line range")
+	if c.Session == "" || c.Path == "" {
+		return errors.New("comment needs session and path")
+	}
+	switch c.Scope {
+	case wire.ScopeFile:
+		if c.StartLine != 0 || c.EndLine != 0 {
+			return errors.New("file comment must not carry a line range")
+		}
+	case wire.ScopeHunk, wire.ScopeLine, "":
+		if c.StartLine <= 0 || c.EndLine < c.StartLine {
+			return errors.New("comment needs a valid line range")
+		}
+	default:
+		return fmt.Errorf("invalid comment scope %q", c.Scope)
 	}
 	if c.Side != wire.SideNew && c.Side != wire.SideOld {
 		return fmt.Errorf("invalid comment side %q", c.Side)
@@ -131,6 +143,9 @@ func (s *Store) SaveComment(c wire.Comment) (wire.Comment, error) {
 	}
 	if c.State == "" {
 		c.State = wire.StatePending
+	}
+	if c.Scope == "" {
+		c.Scope = wire.ScopeLine
 	}
 	if c.CreatedAt == "" {
 		c.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -181,6 +196,11 @@ func (s *Store) ListComments(session string) ([]wire.Comment, error) {
 			var c wire.Comment
 			if err := json.Unmarshal(data, &c); err != nil {
 				return fmt.Errorf("read comment %s: %w", e.Name(), err)
+			}
+			if c.Scope == "" {
+				// Append-only wire change: records written before the scope
+				// field existed are line comments.
+				c.Scope = wire.ScopeLine
 			}
 			if session == "" || c.Session == session {
 				out = append(out, c)

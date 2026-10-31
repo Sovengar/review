@@ -100,7 +100,7 @@ func TestNoFilesAndErrorBranches(t *testing.T) {
 	}
 	m.move(1)
 	m.move(-1)
-	if err := m.beginComment(); err == nil {
+	if err := m.beginComment(wire.ScopeLine); err == nil {
 		t.Fatal("comment with no file should fail")
 	}
 	out := Render(m.State)

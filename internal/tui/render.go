@@ -378,9 +378,9 @@ func fileLines(s State, t theme) []contentLine {
 func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 	lexer := lexerFor(d.Path, s.File.Language)
 	var out []contentLine
-	for _, h := range d.Hunks {
+	for hi, h := range d.Hunks {
 		header := t.bold(cHunk).Render(h.Header)
-		out = append(out, contentLine{text: header, bg: "234"})
+		out = append(out, contentLine{text: header, bg: "234", current: s.CursorHeader && hi == s.HunkCursor})
 		if hc := hunkComments(s, d.Path, h.Fingerprint); len(hc) > 0 {
 			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})
 		}
@@ -476,10 +476,18 @@ func renderQueuePane(s State, w, h int, t theme) []string {
 		case "sent", "resolved":
 			color = cSent
 		}
-		line := cursor + t.fg(color).Render(badge) + " " +
-			t.fg(cText).Render(fmt.Sprintf("%s:%d", c.Path, c.StartLine))
+		scope := c.Scope
+		if scope == "" {
+			scope = wire.ScopeLine
+		}
+		loc := fmt.Sprintf("%s:%d", c.Path, c.StartLine)
+		if scope == wire.ScopeFile {
+			loc = c.Path
+		}
+		line := cursor + t.fg(color).Render(badge) + t.fg(cDim).Render(" ["+scope+"] ") +
+			t.fg(cText).Render(loc)
 		if c.Body != "" {
-			line += t.fg(cDim).Render("  " + c.Body)
+			line += t.fg(cDim).Render(" " + c.Body)
 		}
 		content = append(content, line)
 	}

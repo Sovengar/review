@@ -187,7 +187,7 @@ Phase: execution
 | Review the workspace at an immutable snapshot | ✅ | fd5271d |
 | The worktree moves while a workspace review is open | ✅ | fd5271d |
 | Comment on a hunk | ✅ | d33c3fb |
-| Comment on a file, a hunk or a line | ⬜ | - |
+| Comment on a file, a hunk or a line | ✅ | - |
 | Navigate hunk by hunk | ✅ | - |
 | Open the cockpit with no arguments | ⬜ | - |
 | Send without Pi prints the bundle | ⬜ | - |

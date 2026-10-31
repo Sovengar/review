@@ -320,6 +320,7 @@ func runComment(args []string, stdout, stderr io.Writer) int {
 		path := fs.String("path", "", "file path")
 		ref := fs.String("ref", "", "snapshot ref")
 		side := fs.String("side", wire.SideNew, "new or old")
+		scope := fs.String("scope", wire.ScopeLine, "line, hunk or file")
 		start := fs.Int("start", 0, "start line")
 		end := fs.Int("end", 0, "end line")
 		body := fs.String("body", "", "comment body")
@@ -336,7 +337,7 @@ func runComment(args []string, stdout, stderr io.Writer) int {
 			return report(stdout, stderr, nil, err)
 		}
 		c, err := svc.AddComment(review.CommentInput{
-			Path: *path, Side: *side, StartLine: *start, EndLine: *end,
+			Path: *path, Side: *side, Scope: *scope, StartLine: *start, EndLine: *end,
 			SnapshotRef: *ref, HunkFingerprint: *fp, ContextBefore: *before,
 			SelectedText: *selected, ContextAfter: *after, Body: *body,
 		})

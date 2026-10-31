@@ -98,6 +98,7 @@ type CommentInput struct {
 	Session         string
 	Path            string
 	Side            string
+	Scope           string
 	StartLine       int
 	EndLine         int
 	SnapshotRef     string
@@ -121,6 +122,15 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 	if side == "" {
 		side = wire.SideNew
 	}
+	scope := in.Scope
+	if scope == "" {
+		scope = wire.ScopeLine
+	}
+	switch scope {
+	case wire.ScopeLine, wire.ScopeHunk, wire.ScopeFile:
+	default:
+		return wire.Comment{}, fmt.Errorf("invalid comment scope %q", scope)
+	}
 	if in.SnapshotRef == "" {
 		return wire.Comment{}, errors.New("comment needs a snapshot ref")
 	}
@@ -141,6 +151,13 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 		}
 		return wire.Comment{}, fmt.Errorf("%s file %q is not commentable", kind, in.Path)
 	}
+	if scope == wire.ScopeFile {
+		return s.Store.SaveComment(wire.Comment{
+			ID: in.ID, Session: session, Path: in.Path, Side: side,
+			Scope: wire.ScopeFile, SnapshotRef: in.SnapshotRef,
+			Body: in.Body, State: in.State,
+		})
+	}
 	if in.StartLine <= 0 || in.StartLine > len(f.Lines) {
 		return wire.Comment{}, fmt.Errorf("line %d outside %s at %s", in.StartLine, in.Path, in.SnapshotRef)
 	}
@@ -149,6 +166,12 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 	}
 	if in.EndLine < in.StartLine || in.EndLine > len(f.Lines) {
 		return wire.Comment{}, fmt.Errorf("line range %d-%d outside %s", in.StartLine, in.EndLine, in.Path)
+	}
+	if scope == wire.ScopeHunk && in.HunkFingerprint == "" {
+		return wire.Comment{}, errors.New("hunk comment needs a hunk fingerprint")
+	}
+	if scope == wire.ScopeLine {
+		in.HunkFingerprint = ""
 	}
 	if in.SelectedText == "" {
 		parts := make([]string, 0, in.EndLine-in.StartLine+1)
@@ -168,6 +191,7 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 		Session:         session,
 		Path:            in.Path,
 		Side:            side,
+		Scope:           scope,
 		StartLine:       in.StartLine,
 		EndLine:         in.EndLine,
 		SnapshotRef:     in.SnapshotRef,
@@ -214,6 +238,20 @@ func (s *Service) RefreshComments(ref string) ([]wire.Comment, error) {
 		f, err := s.Repo.ReadFileLines(ref, c.Path)
 		if err != nil || f.Binary || f.TooLarge {
 			c.State = wire.StateStale
+			out = append(out, c)
+			continue
+		}
+		if c.Scope == "" {
+			c.Scope = wire.ScopeLine
+		}
+		if c.Scope == wire.ScopeFile {
+			// File comments reanchor by path only.
+			if c.SnapshotRef != ref {
+				c.SnapshotRef = ref
+				if saved, err := s.Store.SaveComment(c); err == nil {
+					c = saved
+				}
+			}
 			out = append(out, c)
 			continue
 		}

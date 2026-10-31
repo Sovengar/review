@@ -19,9 +19,25 @@ import (
 
 func Build(scope string, refs wire.Refs, comments []wire.Comment) wire.Bundle {
 	comments = append([]wire.Comment(nil), comments...)
+	rank := func(c wire.Comment) int {
+		switch c.Scope {
+		case wire.ScopeFile:
+			return 0
+		case wire.ScopeHunk:
+			return 1
+		default:
+			return 2
+		}
+	}
 	sort.SliceStable(comments, func(i, j int) bool {
 		if comments[i].Path != comments[j].Path {
 			return comments[i].Path < comments[j].Path
+		}
+		if rank(comments[i]) != rank(comments[j]) {
+			return rank(comments[i]) < rank(comments[j])
+		}
+		if comments[i].HunkFingerprint != comments[j].HunkFingerprint {
+			return comments[i].HunkFingerprint < comments[j].HunkFingerprint
 		}
 		if comments[i].StartLine != comments[j].StartLine {
 			return comments[i].StartLine < comments[j].StartLine
@@ -50,8 +66,23 @@ func Markdown(scope string, refs wire.Refs, comments []wire.Comment) string {
 		b.WriteString("No comments.\n")
 		return b.String()
 	}
+	currentPath := ""
 	for _, c := range comments {
-		fmt.Fprintf(&b, "## %s:%d-%d (%s)\n\n", c.Path, c.StartLine, c.EndLine, c.Side)
+		if c.Path != currentPath {
+			if currentPath != "" {
+				b.WriteString("\n")
+			}
+			fmt.Fprintf(&b, "## %s\n\n", c.Path)
+			currentPath = c.Path
+		}
+		switch c.Scope {
+		case wire.ScopeFile:
+			b.WriteString("### file comment (scope: file)\n\n")
+		case wire.ScopeHunk:
+			fmt.Fprintf(&b, "### hunk `%s` (scope: hunk)\n\n", c.HunkFingerprint)
+		default:
+			fmt.Fprintf(&b, "### line %d-%d (scope: line, %s)\n\n", c.StartLine, c.EndLine, c.Side)
+		}
 		if c.State == wire.StateStale {
 			b.WriteString("*stale anchor — original location shown*\n\n")
 		}

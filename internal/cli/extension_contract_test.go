@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,10 +9,21 @@ import (
 )
 
 func TestPiExtensionWiresTheHandoffContract(t *testing.T) {
-	path := filepath.Join("..", "..", ".pi", "extensions", "review-pi", "index.ts")
+	home := os.Getenv("HOME")
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			t.Skip("no home directory to inspect")
+		}
+	}
+	path := filepath.Join(home, ".pi", "agent", "extensions", "review-pi", "index.ts")
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("review-pi user extension is not installed on this machine")
+	}
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read installed extension: %v", err)
 	}
 	src := string(data)
 	for _, want := range []string{
@@ -30,10 +42,10 @@ func TestPiExtensionWiresTheHandoffContract(t *testing.T) {
 			t.Fatalf("extension missing %q", want)
 		}
 	}
-	link := filepath.Join(os.Getenv("HOME"), ".pi", "agent", "extensions", "review-pi")
-	if _, err := os.Lstat(link); err == nil {
-		if info, _ := os.Lstat(link); info.Mode()&os.ModeSymlink != 0 {
-			t.Fatalf("executor must not create the user symlink: %s", link)
-		}
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("extension should be installed as real files, not a symlink: %s", path)
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", ".pi", "extensions", "review-pi")); err == nil {
+		t.Fatal("review-pi must no longer be a repo artifact")
 	}
 }

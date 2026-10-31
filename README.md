@@ -104,14 +104,9 @@ delivers nothing. Pending comments stay pending on cancel and on a crash.
 
 ## Pi extension
 
-The extension is authored at `.pi/extensions/review-pi/` and loaded as a project
-extension when Pi runs in this repository. For use from other repositories,
-install it with a symlink (documented here, never created automatically):
-
-```sh
-ln -s /home/buble/dev/projects/review-tui/.pi/extensions/review-pi \
-  ~/.pi/agent/extensions/review-pi
-```
+The extension is installed at `~/.pi/agent/extensions/review-pi` as real files.
+It is not a repository artifact: this repo no longer ships `.pi/extensions/`.
+The user-owned installation is what Pi loads for every project.
 
 `/review` opens the last turn, `/review session` opens the whole session, and
 `/review workspace` pins a workspace snapshot. Optional `steer` / `followUp`

@@ -603,19 +603,25 @@ func declarationAbove(lines []wire.FileLine, start int) string {
 	return ""
 }
 
-func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
-	lexer := lexerFor(d.Path, s.File.Language)
-	total, offset := 0, 0
-	for _, f := range s.View.Files {
-		if f.Path == d.Path {
+// hunkOffsetTotal numbers hunks globally: the index and total are relative to
+// every hunk in the resolved scope, in file order. The total never depends on
+// which file happens to be open.
+func hunkOffsetTotal(files []wire.FileDiff, path string) (offset, total int) {
+	for _, f := range files {
+		if f.Path == path {
 			break
 		}
 		offset += len(f.Hunks)
+	}
+	for _, f := range files {
 		total += len(f.Hunks)
 	}
-	for _, f := range s.View.Files {
-		total += len(f.Hunks)
-	}
+	return offset, total
+}
+
+func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
+	lexer := lexerFor(d.Path, s.File.Language)
+	offset, total := hunkOffsetTotal(s.View.Files, d.Path)
 	fileIdx := 0
 	for fi, f := range s.View.Files {
 		if f.Path == d.Path {
@@ -826,16 +832,7 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 	if s.SearchActive && s.SearchQuery != "" {
 		searchMatches, _ = buildSearchMatches(s.View, s.SearchQuery)
 	}
-	total, offset := 0, 0
-	for _, f := range s.View.Files {
-		if f.Path == d.Path {
-			break
-		}
-		offset += len(f.Hunks)
-	}
-	for _, f := range s.View.Files {
-		total += len(f.Hunks)
-	}
+	offset, total := hunkOffsetTotal(s.View.Files, d.Path)
 	var out []contentLine
 	for hi, h := range d.Hunks {
 		if hi > 0 {

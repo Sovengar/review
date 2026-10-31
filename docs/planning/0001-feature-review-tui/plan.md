@@ -191,9 +191,9 @@ Phase: execution
 | A binary or oversized file is listed but not commentable | ✅ | |
 | A comment survives the agent editing the same region | ✅ | |
 | A comment that cannot be placed becomes stale | ✅ | |
-| Send the review to Pi | ⬜ | |
-| Cancel the review | ⬜ | |
-| A crashed or timed-out cockpit sends nothing | ⬜ | |
+| Send the review to Pi | ✅ | |
+| Cancel the review | ✅ | |
+| A crashed or timed-out cockpit sends nothing | ✅ | |
 | Every core command is machine-readable | ⬜ | |
 | Prune review references | ✅ | |
 | The cockpit is a pure projection | ✅ | |

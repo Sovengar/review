@@ -226,21 +226,66 @@ func notesSegment(s State) string {
 	return "hidden"
 }
 
-func keybindText(s State) string {
+func keybindContextText(s State) string {
 	switch {
 	case s.Editor:
 		return "enter save · esc cancel · ctrl-j newline"
 	case s.SearchEditing:
 		return "type pattern · enter search · esc cancel"
 	case s.Focus == PaneFiles:
-		return "j/k move · enter open · {/} file · e hide · E content · Q queue · i info · / n/N search · v layout · tab focus · s send · q quit · a notes · 1/2/3 scope"
+		return "j/k move · enter open · {/} file · e hide · E content · Q queue · i info · / n/N search · v layout · tab focus · a notes · 1/2/3 scope"
 	case s.Focus == PaneQueue:
-		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · v layout · tab focus · s send · q quit · a notes · 1/2/3 scope"
+		return "j/k move · enter jump · x delete · Q hide · e files · E content · i info · / n/N search · v layout · tab focus · a notes · 1/2/3 scope"
 	default:
 		// Primary content keys stay at the head so narrow terminals drop the
 		// tail, never the keys the user reaches for most.
-		return "j/k line · J/K ctrl-↑ ctrl-↓ hunk · c comment · C file · [/] note · p view · O edit · x delete · {/} file · g/G ends · e/E/Q panes · i info · / n/N find · v layout · tab focus · s send · q quit · a notes · 1/2/3 scope"
+		return "j/k · J/K ctrl-↑ ctrl-↓ hunk · c cmt · C file · [/] note · p view · O edit · x del · {/} file · g/G ends · e/E/Q panes · i info · / n/N find · v layout · tab focus · a notes · 1/2/3 scope"
 	}
+}
+
+// keybindGlobalText is the right zone: actions that are always available while
+// the cockpit is in its normal key-driven mode. The editor and search input
+// consume every printable key, so sending and quitting are not actions there.
+func keybindGlobalText(s State) string {
+	if s.Editor || s.SearchEditing {
+		return ""
+	}
+	return "s send · q quit"
+}
+
+// keybindText is the full key list, contextual keys first and globals last.
+// The renderer lays the two zones out separately so the globals stay pinned to
+// the right edge instead of being the part that truncation eats.
+func keybindText(s State) string {
+	left := keybindContextText(s)
+	if right := keybindGlobalText(s); right != "" {
+		return left + " · " + right
+	}
+	return left
+}
+
+// keybindMiddle lays out the bar's interior in two zones. The right (global)
+// zone is measured first and kept whole; the left (contextual) zone gives up
+// width, truncating with a marker, and collapses entirely when there is no
+// room for a useful contextual segment.
+func keybindMiddle(left, right string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if right == "" {
+		return fit(" "+left+" ", width)
+	}
+	rw := ansi.StringWidth(right)
+	if rw >= width {
+		return fit(right, width)
+	}
+	const minLeftWidth = 30
+	leftWidth := width - rw - 1
+	if left == "" || leftWidth < minLeftWidth {
+		return strings.Repeat(" ", width-rw) + right
+	}
+	leftSeg := ansi.Truncate(" "+left+" ", leftWidth, "…")
+	return fit(leftSeg, leftWidth) + " " + right
 }
 
 func keybindTitle(s State) string {
@@ -257,9 +302,10 @@ func keybindTitle(s State) string {
 }
 
 func renderKeybindsBar(s State, cols, h int, t theme) []string {
-	text := keybindText(s)
+	text := keybindContextText(s)
+	right := keybindGlobalText(s)
 	if h < 3 || cols < 10 {
-		return []string{fit(" "+text+" ", cols)}
+		return []string{fit(keybindMiddle(text, right, cols), cols)}
 	}
 	title := keybindTitle(s)
 	topFill := cols - 7 - ansi.StringWidth(title)
@@ -270,7 +316,7 @@ func renderKeybindsBar(s State, cols, h int, t theme) []string {
 	if w := ansi.StringWidth(top); w != cols {
 		top = fit(top, cols)
 	}
-	middle := fit(" "+text+" ", cols-2)
+	middle := keybindMiddle(text, right, cols-2)
 	bottom := "╰" + strings.Repeat("─", maxInt(0, cols-2)) + "╯"
 	border := t.fg(cBorder)
 	return []string{

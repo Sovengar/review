@@ -170,6 +170,12 @@ func (r *Repo) DiffFiles(from, to string) ([]wire.FileDiff, error) {
 	return files, nil
 }
 
+// RawDiff returns the unified patch between two refs with no colour and no
+// external diff driver. Paging is the caller's job.
+func (r *Repo) RawDiff(from, to string) (string, error) {
+	return runGit(r.Root, nil, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=3", from, to, "--")
+}
+
 func ParseHunks(diff string) []wire.Hunk {
 	lines := strings.Split(strings.ReplaceAll(diff, "\r\n", "\n"), "\n")
 	var hunks []wire.Hunk

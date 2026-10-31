@@ -723,3 +723,23 @@ func TestPTYEditorHandoffRestoresTerminalAndCursor(t *testing.T) {
 		t.Fatal("alternate screen was not restored around the editor handoff")
 	}
 }
+
+func TestPTYDiffPresentationShowsHunksAndFileHeader(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+	p := startPTY(t, dir, 120, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty10", "--handoff", handoff)
+	frame := p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		plain := stripANSIForLog(f)
+		return strings.Contains(plain, "diff  docs/readme.md") && strings.Contains(plain, "hunk 1/") && len(frameLines(f)) == 34
+	}, 5*time.Second)
+	plain := stripANSIForLog(latestFrame(frame))
+	for _, want := range []string{"+1 -1", "─"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("diff presentation missing %q:\n%s", want, plain)
+		}
+	}
+	p.write("q")
+	p.waitExit(5 * time.Second)
+}

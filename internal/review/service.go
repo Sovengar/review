@@ -205,6 +205,15 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 	return s.Store.SaveComment(c)
 }
 
+// RawDiff resolves the scope to immutable refs and returns the unified patch.
+func (s *Service) RawDiff(scope string) (string, error) {
+	refs, err := s.Snapshots.ResolveScope(scope)
+	if err != nil {
+		return "", err
+	}
+	return s.Repo.RawDiff(refs.From, refs.To)
+}
+
 func (s *Service) ListComments(ref string) ([]wire.Comment, error) {
 	if ref != "" {
 		return s.RefreshComments(ref)

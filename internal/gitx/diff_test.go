@@ -85,3 +85,23 @@ func TestTreeAndFileCaps(t *testing.T) {
 		t.Fatalf("binary file read: %+v err=%v", b, err)
 	}
 }
+
+func TestRawDiffIsPlainUnifiedPatch(t *testing.T) {
+	dir, r := fixtureRepo(t)
+	os.WriteFile(filepath.Join(dir, "base.txt"), []byte("changed\n"), 0o644)
+	testGit(t, dir, "add", ".")
+	testGit(t, dir, "commit", "-q", "-m", "change")
+	patch, err := r.RawDiff("HEAD~1", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(patch, "diff --git") || !strings.Contains(patch, "-base") || !strings.Contains(patch, "+changed") {
+		t.Fatalf("patch=%q", patch)
+	}
+	if strings.Contains(patch, "\x1b[") {
+		t.Fatal("raw diff contains colour")
+	}
+	if _, err := r.RawDiff("missing-ref", "HEAD"); err == nil {
+		t.Fatal("invalid refs accepted")
+	}
+}

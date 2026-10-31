@@ -302,13 +302,14 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	title := "file  " + s.File.Path
 	var lines []contentLine
 	if isDiff && len(diff.Hunks) > 0 {
-		title = "diff  " + s.File.Path
-		lines = diffLines(s, diff, t)
+		title = fileHeaderText(s, diff, t)
+		rule := t.fg(cBorder).Render(strings.Repeat("─", maxInt(1, w-4)))
+		lines = append([]contentLine{{text: rule}}, diffLines(s, diff, t)...)
 	} else {
 		lines = fileLines(s, t)
 	}
 	if isDiff && diff.Status == "deleted" {
-		title = "deleted  " + s.File.Path
+		title = "deleted  " + s.File.Path + t.fg(cDel).Render("  (old side)")
 		lines = append([]contentLine{{text: t.fg(cDel).Render("deleted in this change — showing the old side"), bg: "52"}}, lines...)
 	}
 	bodyH := innerH - 1
@@ -375,11 +376,63 @@ func fileLines(s State, t theme) []contentLine {
 	return out
 }
 
+func fileHeaderText(s State, d wire.FileDiff, t theme) string {
+	glyph, color := statusGlyph(d.Status)
+	name := d.Path
+	if d.Status == "renamed" && !strings.Contains(name, " -> ") {
+		name = "a/" + name + " -> b/" + name
+	}
+	out := t.bold(cFile).Render("diff  "+name) + " " + t.fg(color).Render(glyph) +
+		t.fg(cAdd).Render(fmt.Sprintf(" +%d -%d", d.Additions, d.Deletions))
+	if fc := fileComments(s, d.Path); len(fc) > 0 {
+		out += "  " + commentBadge(fc[0], t)
+	}
+	return out
+}
+
+func declarationAbove(lines []wire.FileLine, start int) string {
+	for i := start - 2; i >= 0 && i < len(lines); i-- {
+		text := strings.TrimSpace(lines[i].Text)
+		for _, prefix := range []string{"func ", "func(", "class ", "def ", "const ", "type ", "interface ", "impl ", "fn "} {
+			if strings.HasPrefix(text, prefix) {
+				if len([]rune(text)) > 60 {
+					text = string([]rune(text)[:59]) + "…"
+				}
+				return text
+			}
+		}
+	}
+	return ""
+}
+
 func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 	lexer := lexerFor(d.Path, s.File.Language)
+	total, offset := 0, 0
+	for _, f := range s.View.Files {
+		if f.Path == d.Path {
+			break
+		}
+		offset += len(f.Hunks)
+		total += len(f.Hunks)
+	}
+	for _, f := range s.View.Files {
+		total += len(f.Hunks)
+	}
 	var out []contentLine
 	for hi, h := range d.Hunks {
-		header := t.bold(cHunk).Render(h.Header)
+		if hi > 0 {
+			out = append(out, contentLine{text: ""})
+		}
+		decl := declarationAbove(s.File.Lines, h.NewStart)
+		if d.Status == "deleted" {
+			decl = declarationAbove(s.File.Lines, h.OldStart)
+		}
+		headerText := h.Header
+		if decl != "" {
+			headerText += "  " + decl
+		}
+		headerText += fmt.Sprintf("  (hunk %d/%d)", offset+hi+1, total)
+		header := t.bold(cHunk).Render(headerText)
 		out = append(out, contentLine{text: header, bg: "234", current: s.CursorHeader && hi == s.HunkCursor})
 		if hc := hunkComments(s, d.Path, h.Fingerprint); len(hc) > 0 {
 			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})

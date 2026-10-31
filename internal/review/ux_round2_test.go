@@ -105,3 +105,61 @@ func TestLegacyCommentWithoutScopeReadsAsLine(t *testing.T) {
 		t.Fatalf("legacy record=%+v", list)
 	}
 }
+
+func TestRawDiffFileCommentReanchorAndValidationBranches(t *testing.T) {
+	dir := newRepo(t)
+	s := service(t, dir)
+	_, _ = s.Snapshots.CaptureTurn()
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\nTWO\nthree\n"), 0o644)
+	second, _ := s.Snapshots.CaptureTurn()
+	patch, err := s.RawDiff(snapshot.ScopeTurn)
+	if err != nil || !strings.HasPrefix(patch, "diff --git") || !strings.Contains(patch, "+TWO") {
+		t.Fatalf("raw diff err=%v patch=%q", err, patch)
+	}
+	if _, err := s.RawDiff("bogus"); err == nil {
+		t.Fatal("invalid diff scope accepted")
+	}
+	file, err := s.AddComment(CommentInput{Path: "a.txt", Scope: wire.ScopeFile, SnapshotRef: second.Ref, Body: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []CommentInput{
+		{Path: "a.txt", Scope: "bogus", SnapshotRef: second.Ref, Body: "x"},
+		{Path: "a.txt", Scope: wire.ScopeHunk, StartLine: 1, SnapshotRef: second.Ref, Body: "x"},
+	} {
+		if _, err := s.AddComment(in); err == nil {
+			t.Fatalf("accepted %+v", in)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\nTWO\nthree\nfour\n"), 0o644)
+	third, _ := s.Snapshots.CaptureTurn()
+	comments, err := s.RefreshComments(third.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got wire.Comment
+	for _, c := range comments {
+		if c.ID == file.ID {
+			got = c
+		}
+	}
+	if got.Scope != wire.ScopeFile || got.SnapshotRef != third.Ref || got.StartLine != 0 {
+		t.Fatalf("file comment did not reanchor by path: %+v", got)
+	}
+	if _, err := s.BuildBundle("bogus"); err == nil {
+		t.Fatal("bundle accepted an invalid scope")
+	}
+	if _, _, err := s.Settle("bogus"); err == nil {
+		t.Fatal("settle accepted an invalid kind")
+	}
+}
+
+func TestScopesWithoutSnapshotsFail(t *testing.T) {
+	dir := newRepo(t)
+	s := service(t, dir)
+	for _, scope := range []string{snapshot.ScopeTurn, snapshot.ScopeSession} {
+		if _, err := s.OpenScope(scope); err == nil {
+			t.Fatalf("%s should fail without snapshots", scope)
+		}
+	}
+}

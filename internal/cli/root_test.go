@@ -98,3 +98,27 @@ func TestTurnScopeWithoutSnapshotsExplainsWhatToDo(t *testing.T) {
 		t.Fatalf("no actionable guidance: %q", msg)
 	}
 }
+
+func TestReviewDiffPrintsOnlyTheRawPatch(t *testing.T) {
+	dir := t.TempDir()
+	execGit(t, dir, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644)
+	execGit(t, dir, "add", ".")
+	execGit(t, dir, "commit", "-q", "-m", "init")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("two\n"), 0o644)
+	t.Chdir(dir)
+	var out, errb bytes.Buffer
+	if code := Run([]string{"diff", "--scope", "workspace", "--session", "s"}, &out, &errb); code != 0 {
+		t.Fatalf("diff exit=%d stderr=%s", code, errb.String())
+	}
+	patch := out.String()
+	if !strings.HasPrefix(patch, "diff --git") || !strings.Contains(patch, "-one") || !strings.Contains(patch, "+two") {
+		t.Fatalf("not a unified patch:\n%s", patch)
+	}
+	if strings.Contains(patch, "\x1b[") || strings.Contains(patch, `"type"`) {
+		t.Fatalf("diff emitted colour or JSON:\n%s", patch)
+	}
+	if errb.Len() != 0 {
+		t.Fatalf("diff wrote diagnostics on success: %s", errb.String())
+	}
+}

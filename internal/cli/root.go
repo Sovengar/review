@@ -66,6 +66,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runComment(args[1:], stdout, stderr)
 	case "bundle":
 		return runBundle(args[1:], stdout, stderr)
+	case "diff":
+		return runDiff(args[1:], stdout, stderr)
 	case "tui":
 		return runTUI(args[1:], stdout, stderr)
 	case "rpc":
@@ -289,6 +291,35 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	}
 	b, err := svc.BuildBundle(*scope)
 	return report(stdout, stderr, b, err)
+}
+
+// runDiff prints the raw unified patch for a scope. It deliberately emits no
+// JSON and no colour so the caller can pipe it to any pager:
+//
+//	review diff --scope turn | delta
+func runDiff(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("diff", stderr)
+	session := addSessionFlag(fs, "")
+	scope := fs.String("scope", "turn", "turn, session or workspace")
+	if err := fs.Parse(reorderArgs(args, map[string]bool{"--session": true, "-session": true, "--scope": true, "-scope": true})); err != nil {
+		fmt.Fprintln(stderr, "review:", err)
+		return 2
+	}
+	svc, err := newService(*session)
+	if err != nil {
+		fmt.Fprintln(stderr, "review:", err)
+		return 1
+	}
+	patch, err := svc.RawDiff(*scope)
+	if err != nil {
+		fmt.Fprintln(stderr, "review:", err)
+		return 1
+	}
+	if _, err := io.WriteString(stdout, patch); err != nil {
+		fmt.Fprintln(stderr, "review:", err)
+		return 1
+	}
+	return 0
 }
 
 func runTUI(args []string, stdout, stderr io.Writer) int {
@@ -598,12 +629,14 @@ Usage:
   review file       PATH --at REF [--side new|old]
   review comment    add|list|update|delete ...
   review bundle     build --session S [--scope turn|session|workspace]
+  review diff       [--scope turn|session|workspace] [--session S]   (raw patch)
   review clean      [--session S]
   review rpc        --stdio
   review            [--scope turn|session|workspace] [--session S] [--handoff FILE]
   review tui        same flags as review; --help shows the short form
 
-Every non-interactive command writes one JSON document to stdout.
+Every non-interactive command writes one JSON document to stdout, except
+review diff, which writes only the raw unified patch (pipe it to a pager).
 Diagnostics go to stderr. Exit codes: 0 ok, 1 error, 2 usage.
 The cockpit is the only interactive surface; its handoff file is the Pi contract.
 

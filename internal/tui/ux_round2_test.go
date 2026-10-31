@@ -319,3 +319,42 @@ func TestEditorTargetRejectsDeletedBinaryAndOversizedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffPresentationFileHeaderHunkNumbersAndDeclarations(t *testing.T) {
+	lines := make([]wire.FileLine, 0, 40)
+	for i := 1; i <= 40; i++ {
+		lines = append(lines, wire.FileLine{N: i, Text: "line"})
+	}
+	lines[4] = wire.FileLine{N: 5, Text: "func main() {"}
+	view := wire.View{
+		Refs: wire.Refs{From: "base", To: "head"},
+		Files: []wire.FileDiff{
+			{Path: "a.txt", Status: "modified", Additions: 2, Deletions: 1, Hunks: []wire.Hunk{
+				{Header: "@@ -1,2 +1,2 @@", OldStart: 1, NewStart: 1},
+				{Header: "@@ -18,2 +18,2 @@", OldStart: 18, NewStart: 20},
+			}},
+			{Path: "b.txt", Status: "added", Additions: 4, Hunks: []wire.Hunk{
+				{Header: "@@ -0,0 +1,4 @@", OldStart: 0, NewStart: 1},
+			}},
+		},
+		Comments: []wire.Comment{{ID: "f", Path: "a.txt", Scope: wire.ScopeFile, Body: "whole file", State: wire.StatePending}},
+	}
+	s := State{View: view, File: wire.File{Path: "a.txt", Lines: lines}, Comments: view.Comments,
+		Scope: "turn", Session: "s", Width: 140, Height: 40, Focus: PaneContent}
+	frame := Render(s)
+	for _, want := range []string{"diff  a.txt", "+2 -1", "hunk 1/3", "hunk 2/3", "func main() {", "whole file", "─"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("frame missing %q:\n%s", want, frame)
+		}
+	}
+	rows := diffLines(s, view.Files[0], theme{})
+	blank := false
+	for _, r := range rows {
+		if r.text == "" {
+			blank = true
+		}
+	}
+	if !blank {
+		t.Fatal("no blank separator between hunks")
+	}
+}

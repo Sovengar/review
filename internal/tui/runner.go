@@ -58,17 +58,29 @@ func readInput(r *bufio.Reader, out chan<- inputEvent) {
 // returning. A defer restores the terminal, so panics and early returns leave
 // neither raw mode nor the alternate screen behind.
 func Run(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error) error {
-	return run(svc, session, scope, handoffPath, delivery, finish, nil)
+	return run(svc, session, scope, handoffPath, delivery, finish, nil, false)
 }
 
 // RunWithEditor behaves like Run and additionally handles "e" by suspending the
 // renderer, restoring the terminal, running editor with stdio inherited, then
 // resuming the exact same state.
 func RunWithEditor(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error) error {
-	return run(svc, session, scope, handoffPath, delivery, finish, editor)
+	return run(svc, session, scope, handoffPath, delivery, finish, editor, false)
 }
 
-func run(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error) error {
+// WatchService is the optional capability behind --watch. The TUI never runs
+// git itself; it asks the core for a worktree fingerprint and re-opens scope.
+type WatchService interface {
+	WorktreeFingerprint() (string, error)
+}
+
+// RunWithEditorWatch behaves like RunWithEditor and, when watch is true,
+// reloads the workspace scope after the worktree settles.
+func RunWithEditorWatch(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool) error {
+	return run(svc, session, scope, handoffPath, delivery, finish, editor, watch)
+}
+
+func run(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool) error {
 	m, err := NewModel(svc, session, scope, handoffPath, delivery)
 	if err != nil {
 		return err
@@ -113,6 +125,27 @@ func run(svc Service, session, scope, handoffPath, delivery string, finish func(
 			m.State.Width, m.State.Height = w, h
 		}
 		fmt.Fprint(os.Stdout, "\x1b[H"+m.View())
+	}
+
+	var watchCh <-chan time.Time
+	var watchTicker *time.Ticker
+	var lastFingerprint string
+	var settleAt time.Time
+	if watch {
+		ws, ok := svc.(WatchService)
+		if !ok {
+			cleanup()
+			return fmt.Errorf("review: watch is not supported by this service")
+		}
+		fp, err := ws.WorktreeFingerprint()
+		if err != nil {
+			cleanup()
+			return err
+		}
+		lastFingerprint = fp
+		watchTicker = time.NewTicker(250 * time.Millisecond)
+		defer watchTicker.Stop()
+		watchCh = watchTicker.C
 	}
 	draw()
 
@@ -184,6 +217,30 @@ func run(svc Service, session, scope, handoffPath, delivery string, finish func(
 			}
 			// An incomplete CSI/SS3 sequence is consumed and ignored.
 			decoder.reset()
+		case <-watchCh:
+			if m.State.Editor || m.State.SearchEditing {
+				continue
+			}
+			ws := svc.(WatchService)
+			fp, err := ws.WorktreeFingerprint()
+			if err != nil {
+				m.State.Message = "watch: " + err.Error()
+				draw()
+				continue
+			}
+			if fp != lastFingerprint {
+				lastFingerprint = fp
+				settleAt = time.Now()
+				continue
+			}
+			if !settleAt.IsZero() && time.Since(settleAt) >= 300*time.Millisecond {
+				settleAt = time.Time{}
+				if m.State.Scope == "workspace" {
+					m.switchScope("workspace")
+					m.State.Message = "watch: workspace reloaded"
+					draw()
+				}
+			}
 		case ev := <-events:
 			if ev.err != nil {
 				if ev.err == io.EOF {

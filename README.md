@@ -68,6 +68,26 @@ JSON object per line.
 - Comment writes are atomic and protected by `flock` for one operation at a time.
   Git work happens outside the lock.
 
+### Watching a workspace review
+
+```sh
+review tui --scope workspace --watch
+```
+
+`--watch` polls the worktree (workspace scope only), waits for the changes to
+settle, then captures a fresh workspace snapshot and reloads the diff. It is
+debounced; no stdout is written while the cockpit is running.
+
+For a pager-friendly escape hatch, pipe the raw patch instead of opening the
+cockpit:
+
+```sh
+review diff --scope workspace | delta
+```
+
+`review diff` writes only the unified patch, no JSON and no colour, so any pager
+works.
+
 ## Cockpit
 
 The TUI is a pure projection of one `State` struct. It performs no git invocation

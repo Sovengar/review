@@ -30,6 +30,12 @@ func New(repo *gitx.Repo, session string) (*Service, error) {
 	return &Service{Repo: repo, Snapshots: m, Store: store.Open(repo.Root), Session: session}, nil
 }
 
+// WorktreeFingerprint is the tree hash of the current worktree without
+// creating a snapshot. --watch polls it to detect changes.
+func (s *Service) WorktreeFingerprint() (string, error) {
+	return s.Repo.TreeFromWorktree()
+}
+
 func (s *Service) OpenScope(scope string) (wire.View, error) {
 	refs, err := s.Snapshots.ResolveScope(scope)
 	if err != nil {

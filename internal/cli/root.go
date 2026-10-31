@@ -327,6 +327,12 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 }
 
 func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int {
+	explicitScope := false
+	for _, a := range args {
+		if a == "--scope" || a == "-scope" || strings.HasPrefix(a, "--scope=") || strings.HasPrefix(a, "-scope=") {
+			explicitScope = true
+		}
+	}
 	fs := newFlagSet("tui", stderr)
 	session := fs.String("session", "", "review session id (derived when omitted)")
 	scope := fs.String("scope", "turn", "turn, session or workspace")
@@ -334,6 +340,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int
 	headless := fs.Bool("headless", false, "run without a terminal")
 	action := fs.String("action", "none", "headless action: send, cancel or none")
 	delivery := fs.String("delivery", wire.DeliverySend, "send, steer or followUp")
+	watch := fs.Bool("watch", false, "reload workspace scope when the worktree changes")
 	fs.Usage = func() { fmt.Fprint(stderr, tuiHelpText()) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -341,6 +348,12 @@ func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int
 		}
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
+	}
+	if *watch {
+		if explicitScope && *scope != "workspace" {
+			return report(stdout, stderr, nil, usage("--watch only supports workspace scope"))
+		}
+		*scope = "workspace"
 	}
 	svc, err := newService(*session)
 	if err != nil {
@@ -364,7 +377,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int
 	}
 	if !*headless {
 		finished := ""
-		err := tui.RunWithEditor(svc, svc.Session, *scope, *handoff, *delivery, func(a string) error {
+		err := tui.RunWithEditorWatch(svc, svc.Session, *scope, *handoff, *delivery, func(a string) error {
 			finished = a
 			if *handoff != "" {
 				_, err := finishHandoff(svc, *scope, *handoff, a, *delivery)
@@ -373,7 +386,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int
 			return nil
 		}, func(path string, line int) error {
 			return openEditor(svc.Repo.Root, path, line)
-		})
+		}, *watch)
 		if err != nil {
 			return report(stdout, stderr, nil, err)
 		}
@@ -642,6 +655,7 @@ Options:
   --session   review session id
   --handoff   write the handoff JSON atomically instead of printing markdown
   --delivery  send | steer | followUp (default send)
+  --watch     reload workspace scope when the worktree changes (debounced)
 `
 }
 

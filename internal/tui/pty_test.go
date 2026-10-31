@@ -841,3 +841,28 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 		p.waitExit(5 * time.Second)
 	})
 }
+
+func TestPTYWatchReloadsWorkspaceAfterTheWorktreeSettles(t *testing.T) {
+	bin := buildReview(t)
+	dir := ptyRepo(t)
+	handoff := filepath.Join(t.TempDir(), "handoff.json")
+	p := startPTY(t, dir, 120, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--watch", "--session", "ptywatch", "--handoff", handoff)
+	p.waitFor(func(s string) bool {
+		f := latestFrame(s)
+		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 34
+	}, 8*time.Second)
+	if err := os.WriteFile(filepath.Join(dir, "docs", "readme.md"), []byte("# demo\n\nnew text\nWATCH-ME\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.waitFor(func(s string) bool {
+		return strings.Contains(latestFrame(s), "watch: workspace reloaded")
+	}, 10*time.Second)
+	frame := latestFrame(p.transcript())
+	plain := stripANSIForLog(frame)
+	if !strings.Contains(plain, "WATCH-ME") || !strings.Contains(plain, "diff  docs/readme.md") {
+		t.Fatalf("watch reload missing the new worktree content:\n%s", plain)
+	}
+	assertFrame(t, frame, 120, 34)
+	p.write("q")
+	p.waitExit(5 * time.Second)
+}

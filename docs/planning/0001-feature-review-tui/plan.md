@@ -172,8 +172,10 @@ It shells out to `$REVIEW_BIN`, falling back to `review` on PATH.
 
 ## Deferred, not guessed
 
-Socket transport and daemon; nvim plugin; stream/sequential projection; split view and folds;
+Socket transport and daemon; nvim plugin; stream/sequential projection; folds;
 per-comment resolution automation; retention policy beyond `review clean`; Windows locking.
+Mouse support is deferred: it fights the keyboard-first model and the row -> (file,line)
+mapping. Keybinding remapping via a config file is deferred too.
 
 ## Progress
 
@@ -201,7 +203,8 @@ Phase: execution
 | Search the scope | ✅ | 0f7200e |
 | Toggle a file between diff and full-file presentation | ✅ | 69012a9 |
 | Switch between unified, split and auto layouts | ✅ | ec8a761 |
-| Agent notes and replies | ✅ | T20SHA |
+| Agent notes and replies | ✅ | f92ca85 |
+| Watch a workspace review | ✅ | T21SHA |
 | A binary or oversized file is listed but not commentable | ✅ | acb68b1 |
 | List only changed files | ✅ | f93ad1d |
 | Selection loads the file automatically | ✅ | e9f978b |

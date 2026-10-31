@@ -72,3 +72,27 @@ func TestLegacyCommentWithoutAuthorReadsAsUser(t *testing.T) {
 		t.Fatal("body lost")
 	}
 }
+
+func TestWorktreeFingerprintDetectsEditsWithoutSnapshotting(t *testing.T) {
+	dir := newRepo(t)
+	s := service(t, dir)
+	before, err := s.WorktreeFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps, _ := s.Snapshots.TurnSnapshots()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.WorktreeFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Fatal("fingerprint did not change after an edit")
+	}
+	still, _ := s.Snapshots.TurnSnapshots()
+	if len(still) != len(snaps) {
+		t.Fatal("fingerprint check created a snapshot")
+	}
+}

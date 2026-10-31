@@ -96,6 +96,14 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
+  Scenario: Watch a workspace review
+    Given a workspace review is open with --watch
+    When the worktree changes and then settles
+    Then the cockpit captures a fresh workspace snapshot after a debounce
+    And it reloads the file list, content and comments for the new ref
+    And no output is written to stdout while it reloads
+    And --watch refuses any scope other than workspace
+
   Scenario: Agent notes and replies
     Given comment records may carry an author and a parent id
     Then an absent author reads as user and an absent parent means no reply

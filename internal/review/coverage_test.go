@@ -155,3 +155,27 @@ func TestRefreshStaleForDeletedAndBinaryPaths(t *testing.T) {
 		t.Fatalf("stale projection mutated store: %+v", stored)
 	}
 }
+
+func TestCommentReadErrorsAreReturned(t *testing.T) {
+	dir := newRepo(t)
+	s := service(t, dir)
+	cur, _ := s.Snapshots.CaptureTurn()
+	// A regular file where the comments directory belongs makes the store fail
+	// at its boundary; both read paths must surface the error, not swallow it.
+	commentsDir := filepath.Join(dir, ".review", "comments")
+	if err := os.MkdirAll(filepath.Dir(commentsDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(commentsDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(commentsDir, []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ListComments(""); err == nil {
+		t.Fatal("ListComments swallowed a store error")
+	}
+	if _, err := s.RefreshComments(cur.Ref); err == nil {
+		t.Fatal("RefreshComments swallowed a store error")
+	}
+}

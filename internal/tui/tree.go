@@ -78,7 +78,9 @@ func flattenTree(root *treeNode) []treeRow {
 				walk(c, depth+1)
 				continue
 			}
-			rows = append(rows, treeRow{label: c.name, path: c.path, depth: depth, entryIndex: c.entryIndex, kind: c.kind})
+			// File rows carry the repo-relative path so the tree, the content
+			// header, the queue and the bundle all name a file identically.
+			rows = append(rows, treeRow{label: c.path, path: c.path, depth: depth, entryIndex: c.entryIndex, kind: c.kind})
 		}
 	}
 	walk(root, 0)

@@ -34,17 +34,20 @@ New feature (greenfield). New binary, new on-disk store, new Pi extension.
 ## Scope (v1)
 
 1. **Snapshots as the source of truth.** An out-of-worktree snapshot at each turn
-   boundary, stored as refs under `refs/review/`, so every scope is an immutable diff.
-   The user's index and worktree are never touched.
-2. **Three scopes, resolved to refs:** `turn` (last turn), `session` (whole session),
-   `workspace` (HEAD..worktree, read-only).
-3. **Comments on hunks and on arbitrary lines** of any file at a given snapshot, with
-   anchoring that survives re-edits (reanchor by context + fingerprint; mark stale when
-   it cannot place; never move silently).
+   boundary, and one on demand when workspace scope opens, stored as refs under
+   `refs/review/`, so every scope is an immutable diff. The user's index and worktree are
+   never touched.
+2. **Three scopes, all resolved to immutable refs:** `turn` (last turn), `session` (whole
+   session), `workspace` (`HEAD` against a workspace snapshot captured on open — never the
+   live worktree).
+3. **Comments on hunks and on arbitrary lines** of any file at a given ref, with anchoring
+   that survives re-edits (reanchor by context + fingerprint; mark stale when it cannot
+   place; never move silently). Commenting anywhere requires a repo tree and file content at
+   a ref, not just diff hunks: `tree` and `file` are part of the core contract.
 4. **A core CLI that is fully machine-readable**: every command prints JSON on stdout,
    diagnostics on stderr, and can also be driven as a JSONL message stream.
-5. **A keyboard-only TUI cockpit**: files+scopes | diff | always-visible comment queue,
-   implemented as a pure function of one state struct (the basis for a later
+5. **A keyboard-only TUI cockpit**: navigable tree + scopes | diff/file | always-visible
+   comment queue, implemented as a pure function of one state struct (the basis for a later
    sequential/stream projection of the same state).
 6. **Pi integration as a process contract**: the TUI writes a handoff file; the Pi
    extension delivers exactly one structured user message when the action is `send`.
@@ -55,7 +58,12 @@ New feature (greenfield). New binary, new on-disk store, new Pi extension.
 - Inside Pi, `/review` opens the last turn's diff in the cockpit; `/review session`
   opens the session diff. Both work with no forge, no network, no commit.
 - A reviewer can comment on a hunk and on any line of any file (added, removed or
-  unchanged), and the comment queue is visible at all times.
+  unchanged), by navigating the tree at the current ref, and the comment queue is visible
+  at all times.
+- Binary and oversized files are listed in the tree with their kind and a clear reason they
+  cannot be commented on, never silently omitted or rendered as garbage.
+- Opening `workspace` scope captures a snapshot and diffs `HEAD` against it; both sides of
+  every diff are immutable refs, so a moving worktree cannot change an open review.
 - Pressing send makes Pi receive exactly one user message containing the review bundle;
   cancelling sends nothing and leaves Pi's TUI usable.
 - Comments survive the agent editing the same region and are shown as re-anchored or
@@ -85,7 +93,12 @@ persistence of review state inside Pi.
 
 ## Open questions
 
-- Should `workspace` scope comments be persisted, or intentionally ephemeral because the
-  worktree can move under them? (v1 leans ephemeral-by-anchor, persisted record.)
 - Is a per-project `.review/` store enough, or does the store need to be keyed by repo
   root when invoked from a subdirectory? (v1: repo root, discovered once.)
+
+## Resolved questions
+
+- `workspace` comments are **persisted**, not ephemeral. Because workspace scope is itself a
+  snapshot ref, a workspace comment carries that ref like every other scope, so it survives
+  the worktree moving. The cost is explicit: opening workspace scope pays one snapshot;
+  an open review keeps its ref, and re-opening captures a new one.

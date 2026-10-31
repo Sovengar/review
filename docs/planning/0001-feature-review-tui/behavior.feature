@@ -9,7 +9,7 @@ Feature: Review agent-authored changes from inside Pi
   Scenario: Capture a snapshot at a turn boundary
     Given the agent has changed files in the worktree
     When the turn boundary is reached
-    Then a snapshot ref exists under refs/review/<session>/<turn>
+    Then a snapshot ref exists under refs/review/<session>/t<turn>
     And the snapshot contains the worktree state at that moment
     And the user's index, worktree, HEAD and user refs are unchanged
 
@@ -29,10 +29,19 @@ Feature: Review agent-authored changes from inside Pi
     Then the diff is computed between the session's first snapshot and the current one
     And files changed and reverted within the session do not appear as changes
 
-  Scenario: Review the live workspace read-only
+  Scenario: Review the workspace at an immutable snapshot
     When the reviewer asks for the workspace scope
-    Then the diff is computed between HEAD and the current worktree
-    And no snapshot is created and nothing is written to the repository
+    Then a workspace snapshot is captured with the same deterministic mechanism as a turn
+    And it is stored under its own label refs/review/<session>/w<n>
+    And the diff is computed between HEAD and that snapshot ref
+    And both sides of the diff are immutable refs, never the worktree
+    And the user's index, worktree, HEAD and user refs are unchanged
+
+  Scenario: The worktree moves while a workspace review is open
+    Given an open workspace review pinned to a workspace snapshot ref
+    When the agent edits files in the worktree afterwards
+    Then the open review keeps rendering the diff at its own ref
+    And re-opening the workspace scope captures a new snapshot and a new ref
 
   Scenario: Comment on a hunk
     Given the turn diff is displayed
@@ -41,19 +50,29 @@ Feature: Review agent-authored changes from inside Pi
     And the comment starts in state pending
 
   Scenario: Comment on a line outside any diff
-    Given a file with no changes in the current diff
-    When the reviewer opens that file and comments on a line
-    Then the comment is stored anchored to that path, side and line range
+    Given the turn diff is displayed
+    When the reviewer navigates the file tree at the current ref
+    And opens a file that has no changes in the diff
+    Then the file content is read at that ref
+    And the reviewer can comment on any line of it
+    And the comment is anchored to that path, side new and the line number at that ref
     And the comment appears in the same queue as diff comments
 
+  Scenario: A binary or oversized file is listed but not commentable
+    Given the tree at the current ref contains a binary file and a file above the size cap
+    When the reviewer opens one of them
+    Then the file is listed in the tree with its kind
+    And the cockpit shows a clear message instead of its content
+    And the reviewer cannot create a line comment on it
+
   Scenario: A comment survives the agent editing the same region
-    Given a pending comment anchored to a hunk
+    Given a pending comment anchored to a hunk or to a plain line
     When the agent edits the file and a new snapshot is captured
     Then the comment is re-anchored to the equivalent region in the new snapshot
     And the comment keeps its body and its state
 
   Scenario: A comment that cannot be placed becomes stale
-    Given a pending comment anchored to a hunk
+    Given a pending comment anchored to a hunk or to a plain line
     When the agent deletes the region the comment referred to
     Then the comment is marked stale
     And it remains visible in the queue with its original anchor
@@ -90,6 +109,7 @@ Feature: Review agent-authored changes from inside Pi
   Scenario: Prune review references
     When the reviewer runs the clean command
     Then all refs under refs/review/ are removed
+    And workspace snapshots are pruned as well
     And no other ref in the repository is affected
 
   Scenario: The cockpit is a pure projection

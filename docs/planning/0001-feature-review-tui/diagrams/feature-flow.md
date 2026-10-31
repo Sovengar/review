@@ -11,10 +11,11 @@ flowchart TD
     B --> C{"snapshot exists?"}
     C -- no --> C1["snapshot now<br/>temp index → commit-tree → ref"]
     C -- yes --> D
-    C1 --> D["core: build ViewState<br/>(files, hunks, comments)"]
-    D --> E["cockpit: files+scopes | diff | queue"]
+    C1 --> D["core: build ViewState<br/>(tree, files, hunks, comments)"]
+    D --> E["cockpit: tree+scopes | diff/file | queue"]
     E --> F{"reviewer action"}
-    F -- "comment on hunk / any line" --> G["store: anchored comment (pending)"]
+    F -- "comment on hunk" --> G["store: anchored comment (pending)"]
+    F -- "open any file via tree → file at ref" --> G
     G --> E
     F -- "send" --> H["atomic handoff.json<br/>action=send"]
     F -- "cancel / no handoff" --> I["atomic handoff.json<br/>action=cancel (or nothing)"]
@@ -44,11 +45,16 @@ flowchart LR
     S0["S0 @ turn 1 start"] --> S1["S1 @ agent_settled"]
     S1 --> S2["S2 @ turn 2 start"] --> S3["S3 @ agent_settled"]
     S3 --> Sn["Sn @ current turn"]
+    W["W: captured when workspace scope opens"]
+    H["HEAD (or empty tree on unborn HEAD)"]
     subgraph scopes
       T["turn = S(n-1)..Sn"]
       SS["session = S0..Sn"]
-      W["workspace = HEAD..worktree (read-only)"]
+      WS["workspace = HEAD..W"]
     end
     S3 -.-> T
     S0 -.-> SS
+    H -.-> WS
+    W -.-> WS
+    W -. "worktree moves later" .-> W2["re-open ⇒ new W, open review keeps W"]
 ```

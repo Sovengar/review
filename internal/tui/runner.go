@@ -75,7 +75,7 @@ type WatchService interface {
 }
 
 // RunWithEditorWatch behaves like RunWithEditor and, when watch is true,
-// reloads the workspace scope after the worktree settles.
+// reloads the workingtree scope after the worktree settles.
 func RunWithEditorWatch(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool) error {
 	return run(svc, session, scope, handoffPath, delivery, finish, editor, watch)
 }
@@ -235,9 +235,9 @@ func run(svc Service, session, scope, handoffPath, delivery string, finish func(
 			}
 			if !settleAt.IsZero() && time.Since(settleAt) >= 300*time.Millisecond {
 				settleAt = time.Time{}
-				if m.State.Scope == "workspace" {
-					m.switchScope("workspace")
-					m.State.Message = "watch: workspace reloaded"
+				if m.State.Scope == "workingtree" {
+					m.switchScope("workingtree")
+					m.State.Message = "watch: workingtree reloaded"
 					draw()
 				}
 			}

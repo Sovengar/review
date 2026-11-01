@@ -99,7 +99,7 @@ func TestSessionScopeCollapsesRevertedFile(t *testing.T) {
 	}
 }
 
-func TestWorkspaceScopePinsSnapshotWhileWorktreeMoves(t *testing.T) {
+func TestWorkingTreeScopePinsSnapshotWhileWorktreeMoves(t *testing.T) {
 	dir := newRepo(t)
 	s := service(t, dir)
 	view, err := s.OpenScope(snapshot.ScopeWorkspace)
@@ -123,7 +123,10 @@ func TestWorkspaceScopePinsSnapshotWhileWorktreeMoves(t *testing.T) {
 	}
 	reopened, err := s.OpenScope(snapshot.ScopeWorkspace)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("workspace alias: %v", err)
+	}
+	if reopened.Scope != snapshot.ScopeWorkspace {
+		t.Fatalf("alias view scope=%q, want workspace", reopened.Scope)
 	}
 	if reopened.Refs.To == view.Refs.To {
 		t.Fatalf("reopen reused ref %s", view.Refs.To)

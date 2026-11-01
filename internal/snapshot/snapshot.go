@@ -1,5 +1,6 @@
 // Package snapshot owns turn/workspace snapshot labels and resolves a review
-// scope to immutable refs.
+// scope to immutable refs. The public scope is workingtree; workspace remains
+// an alias for older clients and for the internal snapshot kind.
 package snapshot
 
 import (
@@ -23,9 +24,10 @@ const (
 	KindTurn      = "turn"
 	KindWorkspace = "workspace"
 
-	ScopeTurn      = "turn"
-	ScopeSession   = "session"
-	ScopeWorkspace = "workspace"
+	ScopeTurn        = "turn"
+	ScopeSession     = "session"
+	ScopeWorkingTree = "workingtree"
+	ScopeWorkspace   = "workspace" // alias; snapshots keep the workspace kind
 )
 
 type Manager struct {
@@ -174,7 +176,7 @@ func (m *Manager) Capture(kind string) (wire.Snapshot, error) {
 	switch kind {
 	case KindTurn, "":
 		return m.CaptureTurn()
-	case KindWorkspace:
+	case KindWorkspace, ScopeWorkingTree:
 		return m.CaptureWorkspace()
 	default:
 		return wire.Snapshot{}, fmt.Errorf("unknown snapshot kind %q", kind)
@@ -283,7 +285,7 @@ func (m *Manager) ResolveScope(scope string) (wire.Refs, error) {
 			return wire.Refs{}, errors.New("no session snapshots")
 		}
 		return wire.Refs{From: turns[0].Ref, To: turns[len(turns)-1].Ref}, nil
-	case ScopeWorkspace:
+	case ScopeWorkingTree, ScopeWorkspace:
 		snap, err := m.CaptureWorkspace()
 		if err != nil {
 			return wire.Refs{}, err

@@ -2,6 +2,10 @@ Feature: Review agent-authored changes from inside Pi
   Every diff under review comes from an immutable snapshot, every comment is a durable
   anchored record, and the only thing Pi receives is one structured message.
 
+  Naming/default note (UX round 5):
+    The public scope name is workingtree; workspace remains an accepted alias.
+    A standalone review with no arguments opens workingtree with session default.
+
   Background:
     Given a git repository with no remote and a Pi session working in it
     And the review store lives under the repository root in .review/
@@ -29,19 +33,19 @@ Feature: Review agent-authored changes from inside Pi
     Then the diff is computed between the session's first snapshot and the current one
     And files changed and reverted within the session do not appear as changes
 
-  Scenario: Review the workspace at an immutable snapshot
-    When the reviewer asks for the workspace scope
+  Scenario: Review the workingtree at an immutable snapshot
+    When the reviewer asks for the workingtree scope
     Then a workspace snapshot is captured with the same deterministic mechanism as a turn
     And it is stored under its own label refs/review/<session>/w<n>
     And the diff is computed between HEAD and that snapshot ref
     And both sides of the diff are immutable refs, never the worktree
     And the user's index, worktree, HEAD and user refs are unchanged
 
-  Scenario: The worktree moves while a workspace review is open
-    Given an open workspace review pinned to a workspace snapshot ref
+  Scenario: The worktree moves while a workingtree review is open
+    Given an open workingtree review pinned to a workspace snapshot ref
     When the agent edits files in the worktree afterwards
     Then the open review keeps rendering the diff at its own ref
-    And re-opening the workspace scope captures a new snapshot and a new ref
+    And re-opening the workingtree scope captures a new snapshot and a new ref
 
   Scenario: Comment on a hunk
     Given the turn diff is displayed
@@ -75,9 +79,9 @@ Feature: Review agent-authored changes from inside Pi
 
   Scenario: Open the cockpit with no arguments
     Given the reviewer runs review with no arguments
-    Then the cockpit opens in turn scope
-    And it falls back to workspace when there are no snapshots
-    And turn scope with no snapshots explains how to create one
+    Then the cockpit opens in workingtree scope with session default
+    And it ignores the Pi session and any turn snapshots
+    And explicit turn scope with no snapshots explains how to create one
 
   Scenario: Send without Pi prints the bundle
     Given the cockpit was opened without a handoff file
@@ -96,13 +100,13 @@ Feature: Review agent-authored changes from inside Pi
     And on return the cockpit shows the same file, line and comment state
     And the terminal is restored on every exit path
 
-  Scenario: Watch a workspace review
-    Given a workspace review is open with --watch
+  Scenario: Watch a workingtree review
+    Given a workingtree review is open with --watch
     When the worktree changes and then settles
     Then the cockpit captures a fresh workspace snapshot after a debounce
     And it reloads the file list, content and comments for the new ref
     And no output is written to stdout while it reloads
-    And --watch refuses any scope other than workspace
+    And --watch refuses any scope other than workingtree
 
   Scenario: Agent notes and replies
     Given comment records may carry an author and a parent id
@@ -159,7 +163,7 @@ Feature: Review agent-authored changes from inside Pi
   Scenario: Switch scope inside the cockpit
     Given the cockpit is showing one scope
     When the reviewer presses 1, 2 or 3
-    Then the view is re-resolved through the core for turn, session or workspace
+    Then the view is re-resolved through the core for turn, session or workingtree
     And the file list, content and comments come from the new scope
     And the selection resets to the first file
     And the active scope appears in the title and is highlighted in the keybind bar

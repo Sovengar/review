@@ -115,7 +115,7 @@ func TestNewKeybindDescriptionsAndRemovedKeys(t *testing.T) {
 
 func TestScopeCycleWithTabAndNumberKeysIgnored(t *testing.T) {
 	_, m := scopeFixture(t)
-	order := []string{"session", "workspace", "turn", "session"}
+	order := []string{"session", "workingtree", "turn", "session"}
 	for _, want := range order {
 		m.Update(KeyMsg{Key: "tab"})
 		if m.State.Scope != want {

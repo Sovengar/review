@@ -176,6 +176,9 @@ func normaliseFrame(lines []string, cols, rows int) string {
 
 func renderTitleBar(s State, cols int, t theme) string {
 	scope := strings.ToUpper(s.Scope)
+	if s.Scope == "workingtree" || s.Scope == "workspace" {
+		scope = "WORKING TREE"
+	}
 	if scope == "" {
 		scope = "TURN"
 	}

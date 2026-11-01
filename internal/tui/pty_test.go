@@ -269,7 +269,7 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 	handoff := filepath.Join(dir, "handoff.json")
 
 	// Seed a pending comment so the queue pane has real content.
-	scopeCmd := exec.Command(bin, "scope", "workspace", "--session", "pty")
+	scopeCmd := exec.Command(bin, "scope", "workingtree", "--session", "pty")
 	scopeCmd.Dir = dir
 	scopeCmd.Env = append(os.Environ(), "GOPROXY=off")
 	scopeOut, err := scopeCmd.Output()
@@ -292,7 +292,7 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 		t.Fatalf("comment add: %v\n%s", err, out)
 	}
 
-	script := `"$1" tui --scope workspace --session pty --handoff "$2"; stty -a`
+	script := `"$1" tui --scope workingtree --session pty --handoff "$2"; stty -a`
 	p := startPTY(t, dir, 120, 40, []string{"TERM=xterm-256color"}, "sh", "-c", script, "sh", bin, handoff)
 
 	p.waitFor(func(s string) bool {
@@ -373,7 +373,7 @@ func TestPTYNoColorAndDumbTermStayAlignedAndMonochrome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handoff := filepath.Join(t.TempDir(), "handoff.json")
-			p := startPTY(t, dir, 80, 24, tc.env, bin, "tui", "--scope", "workspace", "--session", "pty", "--handoff", handoff)
+			p := startPTY(t, dir, 80, 24, tc.env, bin, "tui", "--scope", "workingtree", "--session", "pty", "--handoff", handoff)
 			p.waitFor(func(s string) bool {
 				f := latestPlainFrame(s)
 				return strings.Contains(f, "Explorer") && len(frameLines(f)) == 24
@@ -412,7 +412,7 @@ func TestPTYSelectionLoadsWithoutEnter(t *testing.T) {
 	bin := buildReview(t)
 	dir := ptyRepo(t)
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
-	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty2", "--handoff", handoff)
+	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "pty2", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && strings.Contains(f, "Explorer")
@@ -432,7 +432,7 @@ func TestPTYArrowAndModifiedCSIAdvanceExactlyOneFile(t *testing.T) {
 	bin := buildReview(t)
 	dir := ptyRepo(t)
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
-	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty3", "--handoff", handoff)
+	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "pty3", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 30
@@ -463,7 +463,7 @@ func TestPTYInlineMarkerOnCommentedLine(t *testing.T) {
 	dir := ptyRepo(t)
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
 
-	scopeCmd := exec.Command(bin, "scope", "workspace", "--session", "pty4")
+	scopeCmd := exec.Command(bin, "scope", "workingtree", "--session", "pty4")
 	scopeCmd.Dir = dir
 	scopeCmd.Env = append(os.Environ(), "GOPROXY=off")
 	out, err := scopeCmd.Output()
@@ -486,7 +486,7 @@ func TestPTYInlineMarkerOnCommentedLine(t *testing.T) {
 		t.Fatalf("comment add: %v\n%s", err, out)
 	}
 
-	p := startPTY(t, dir, 140, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty4", "--handoff", handoff)
+	p := startPTY(t, dir, 140, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "pty4", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 34
@@ -535,7 +535,7 @@ func TestPTYHunkNavigationMovesBetweenHunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
-	p := startPTY(t, dir, 100, 20, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty5", "--handoff", handoff)
+	p := startPTY(t, dir, 100, 20, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "pty5", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "line-02-modified") && len(frameLines(f)) == 20
@@ -561,7 +561,7 @@ func TestPTYFileCommentBadgeInQueue(t *testing.T) {
 	bin := buildReview(t)
 	dir := ptyRepo(t)
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
-	p := startPTY(t, dir, 140, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty6", "--handoff", handoff)
+	p := startPTY(t, dir, 140, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "pty6", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 34
@@ -588,30 +588,56 @@ func TestPTYFileCommentBadgeInQueue(t *testing.T) {
 	p.waitExit(5 * time.Second)
 }
 
-func TestPTYNoArgsOpensTurnScopeAndFallsBackToWorkspace(t *testing.T) {
+func TestPTYStandaloneDefaultsToWorkingTreeAndLocalSession(t *testing.T) {
 	bin := buildReview(t)
-	t.Run("turn", func(t *testing.T) {
-		dir := ptyRepo(t)
-		snap := exec.Command(bin, "snapshot", "--session", "ptyturn")
+	seedTurn := func(t *testing.T, dir, session string) {
+		t.Helper()
+		snap := exec.Command(bin, "snapshot", "--session", session)
 		snap.Dir = dir
 		snap.Env = append(os.Environ(), "GOPROXY=off")
 		if out, err := snap.CombinedOutput(); err != nil {
 			t.Fatalf("snapshot: %v\n%s", err, out)
 		}
+	}
+	t.Run("review no args ignores Pi session and turn snapshots", func(t *testing.T) {
+		dir := ptyRepo(t)
+		seedTurn(t, dir, "ptyturn")
 		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyturn", "REVIEW_SESSION="}, bin)
 		p.waitFor(func(s string) bool {
 			f := latestPlainFrame(s)
-			return strings.Contains(f, "TURN") && strings.Contains(f, "ptyturn") && len(frameLines(f)) == 30
+			return strings.Contains(f, "WORKING TREE") && !strings.Contains(f, "ptyturn") && len(frameLines(f)) == 30
 		}, 5*time.Second)
+		p.write("i")
+		p.waitFor(func(s string) bool {
+			f := latestPlainFrame(s)
+			return strings.Contains(f, "default/w") && len(frameLines(f)) == 30
+		}, 3*time.Second)
 		p.write("q")
 		p.waitExit(5 * time.Second)
 	})
-	t.Run("workspace fallback", func(t *testing.T) {
+	t.Run("tui no scope uses workingtree", func(t *testing.T) {
 		dir := ptyRepo(t)
-		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyfresh", "REVIEW_SESSION="}, bin)
+		seedTurn(t, dir, "ptyfresh")
+		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyfresh", "REVIEW_SESSION="}, bin, "tui")
 		p.waitFor(func(s string) bool {
 			f := latestPlainFrame(s)
-			return strings.Contains(f, "WORKSPACE") && len(frameLines(f)) == 30
+			return strings.Contains(f, "WORKING TREE") && !strings.Contains(f, "ptyfresh") && len(frameLines(f)) == 30
+		}, 5*time.Second)
+		p.write("i")
+		p.waitFor(func(s string) bool {
+			f := latestPlainFrame(s)
+			return strings.Contains(f, "default/w") && len(frameLines(f)) == 30
+		}, 3*time.Second)
+		p.write("q")
+		p.waitExit(5 * time.Second)
+	})
+	t.Run("explicit turn stays turn", func(t *testing.T) {
+		dir := ptyRepo(t)
+		seedTurn(t, dir, "ptyturn")
+		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "turn", "--session", "ptyturn")
+		p.waitFor(func(s string) bool {
+			f := latestPlainFrame(s)
+			return strings.Contains(f, "TURN") && strings.Contains(f, "ptyturn") && len(frameLines(f)) == 30
 		}, 5*time.Second)
 		p.write("q")
 		p.waitExit(5 * time.Second)
@@ -682,7 +708,7 @@ func TestPTYEditorHandoffRestoresTerminalAndCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := []string{"TERM=xterm-256color", "EDITOR=" + script, "EDITOR_LOG=" + logPath}
-	p := startPTY(t, dir, 100, 30, env, bin, "tui", "--scope", "workspace", "--session", "pty9", "--handoff", handoff)
+	p := startPTY(t, dir, 100, 30, env, bin, "tui", "--scope", "workingtree", "--session", "pty9", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 30
@@ -747,7 +773,7 @@ func TestPTYDiffPresentationShowsHunksAndFileHeader(t *testing.T) {
 	bin := buildReview(t)
 	dir := ptyRepo(t)
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
-	p := startPTY(t, dir, 120, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty10", "--handoff", handoff)
+	p := startPTY(t, dir, 120, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "pty10", "--handoff", handoff)
 	frame := p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		plain := stripANSIForLog(f)
@@ -787,7 +813,7 @@ func TestPTYSearchCrossesAFileBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
-	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptysearch", "--handoff", handoff)
+	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "ptysearch", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ alpha.txt") && len(frameLines(f)) == 30
@@ -815,7 +841,7 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 
 	t.Run("split at 200x40", func(t *testing.T) {
 		handoff := filepath.Join(t.TempDir(), "handoff.json")
-		p := startPTY(t, dir, 200, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptysplit", "--handoff", handoff)
+		p := startPTY(t, dir, 200, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "ptysplit", "--handoff", handoff)
 		p.waitFor(func(s string) bool {
 			f := latestPlainFrame(s)
 			return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 40
@@ -841,7 +867,7 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 
 	t.Run("auto at 100x40 chooses unified", func(t *testing.T) {
 		handoff := filepath.Join(t.TempDir(), "handoff.json")
-		p := startPTY(t, dir, 100, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptyauto", "--handoff", handoff)
+		p := startPTY(t, dir, 100, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "ptyauto", "--handoff", handoff)
 		p.waitFor(func(s string) bool {
 			f := latestPlainFrame(s)
 			return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 40
@@ -861,11 +887,11 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 	})
 }
 
-func TestPTYWatchReloadsWorkspaceAfterTheWorktreeSettles(t *testing.T) {
+func TestPTYWatchReloadsWorkingTreeAfterTheWorktreeSettles(t *testing.T) {
 	bin := buildReview(t)
 	dir := ptyRepo(t)
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
-	p := startPTY(t, dir, 120, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--watch", "--session", "ptywatch", "--handoff", handoff)
+	p := startPTY(t, dir, 120, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--watch", "--session", "ptywatch", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 34
@@ -875,7 +901,7 @@ func TestPTYWatchReloadsWorkspaceAfterTheWorktreeSettles(t *testing.T) {
 	}
 	frame := p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
-		return strings.Contains(f, "watch: workspace reloaded") && len(frameLines(f)) == 34
+		return strings.Contains(f, "watch: workingtree reloaded") && len(frameLines(f)) == 34
 	}, 10*time.Second)
 	plain := stripANSIForLog(latestFrame(frame))
 	if !strings.Contains(plain, "WATCH-ME") || !strings.Contains(plain, "╭─ docs/readme.md") {

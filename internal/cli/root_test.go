@@ -72,7 +72,7 @@ func TestTUIHelpShowsShortFormFirst(t *testing.T) {
 		t.Fatalf("tui --help exit=%d stderr=%s", code, errb.String())
 	}
 	help := errb.String()
-	if !strings.HasPrefix(help, "review [--scope turn|session|workspace]") {
+	if !strings.HasPrefix(help, "review [--scope turn|session|workingtree]") {
 		t.Fatalf("short form is not first:\n%s", help)
 	}
 	if !strings.Contains(help, "--handoff") || !strings.Contains(help, "optional") {
@@ -94,7 +94,7 @@ func TestTurnScopeWithoutSnapshotsExplainsWhatToDo(t *testing.T) {
 	}
 	rec := decodeOneJSON(t, out.Bytes())
 	msg, _ := rec["message"].(string)
-	if !strings.Contains(msg, "run the agent once") || !strings.Contains(msg, "use --scope workspace") {
+	if !strings.Contains(msg, "run the agent once") || !strings.Contains(msg, "use --scope workingtree") {
 		t.Fatalf("no actionable guidance: %q", msg)
 	}
 }
@@ -107,18 +107,49 @@ func TestReviewDiffPrintsOnlyTheRawPatch(t *testing.T) {
 	execGit(t, dir, "commit", "-q", "-m", "init")
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("two\n"), 0o644)
 	t.Chdir(dir)
-	var out, errb bytes.Buffer
-	if code := Run([]string{"diff", "--scope", "workspace", "--session", "s"}, &out, &errb); code != 0 {
-		t.Fatalf("diff exit=%d stderr=%s", code, errb.String())
+	var canonical string
+	for _, scope := range []string{"workingtree", "workspace"} {
+		var out, errb bytes.Buffer
+		if code := Run([]string{"diff", "--scope", scope, "--session", "s"}, &out, &errb); code != 0 {
+			t.Fatalf("diff --scope %s exit=%d stderr=%s", scope, code, errb.String())
+		}
+		patch := out.String()
+		if !strings.HasPrefix(patch, "diff --git") || !strings.Contains(patch, "-one") || !strings.Contains(patch, "+two") {
+			t.Fatalf("--scope %s is not a unified patch:\n%s", scope, patch)
+		}
+		if strings.Contains(patch, "\x1b[") || strings.Contains(patch, `"type"`) {
+			t.Fatalf("diff emitted colour or JSON:\n%s", patch)
+		}
+		if errb.Len() != 0 {
+			t.Fatalf("diff wrote diagnostics on success: %s", errb.String())
+		}
+		if canonical == "" {
+			canonical = patch
+		} else if patch != canonical {
+			t.Fatalf("workingtree and workspace alias produced different patches:\n%s\n---\n%s", canonical, patch)
+		}
 	}
-	patch := out.String()
-	if !strings.HasPrefix(patch, "diff --git") || !strings.Contains(patch, "-one") || !strings.Contains(patch, "+two") {
-		t.Fatalf("not a unified patch:\n%s", patch)
-	}
-	if strings.Contains(patch, "\x1b[") || strings.Contains(patch, `"type"`) {
-		t.Fatalf("diff emitted colour or JSON:\n%s", patch)
-	}
-	if errb.Len() != 0 {
-		t.Fatalf("diff wrote diagnostics on success: %s", errb.String())
+}
+
+func TestScopeCommandAcceptsWorkingTreeAndWorkspaceAlias(t *testing.T) {
+	dir := t.TempDir()
+	execGit(t, dir, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644)
+	execGit(t, dir, "add", ".")
+	execGit(t, dir, "commit", "-q", "-m", "init")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("two\n"), 0o644)
+	t.Chdir(dir)
+	for _, scope := range []string{"workingtree", "workspace"} {
+		var out, errb bytes.Buffer
+		if code := Run([]string{"scope", scope, "--session", "s"}, &out, &errb); code != 0 {
+			t.Fatalf("scope %s exit=%d stderr=%s", scope, code, errb.String())
+		}
+		rec := decodeOneJSON(t, out.Bytes())
+		if rec["scope"] != "workingtree" {
+			t.Fatalf("scope %s canonical value=%v, want workingtree", scope, rec["scope"])
+		}
+		if !strings.Contains(rec["refs"].(map[string]any)["to"].(string), "refs/review/s/w") {
+			t.Fatalf("scope %s did not resolve a workspace ref: %v", scope, rec["refs"])
+		}
 	}
 }

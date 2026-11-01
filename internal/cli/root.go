@@ -38,7 +38,7 @@ func usage(format string, args ...any) error {
 // Run executes one CLI invocation and returns the process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		return runTUIEntry(nil, stdout, stderr, true)
+		return runTUIEntry(nil, stdout, stderr)
 	}
 	cmd := args[0]
 	switch cmd {
@@ -109,11 +109,12 @@ func report(stdout, stderr io.Writer, rec wire.Record, err error) int {
 func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("snapshot", stderr)
 	session := addSessionFlag(fs, "default")
-	kind := fs.String("kind", "turn", "turn or workspace")
+	kind := fs.String("kind", "turn", "turn or workingtree (workspace alias)")
 	if err := fs.Parse(args); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
+	*kind = canonicalScope(*kind)
 	repo, err := openRepo()
 	if err != nil {
 		return report(stdout, stderr, nil, err)
@@ -124,6 +125,26 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	}
 	snap, err := m.Capture(*kind)
 	return report(stdout, stderr, snap, err)
+}
+
+func hasFlag(args []string, names ...string) bool {
+	for _, a := range args {
+		for _, name := range names {
+			if a == name || strings.HasPrefix(a, name+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func canonicalScope(scope string) string {
+	switch scope {
+	case snapshot.ScopeWorkspace, snapshot.ScopeWorkingTree:
+		return snapshot.ScopeWorkingTree
+	default:
+		return scope
+	}
 }
 
 func reorderArgs(args []string, valueFlags map[string]bool) []string {
@@ -205,13 +226,13 @@ func runScope(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		return report(stdout, stderr, nil, usage("scope needs exactly one of turn|session|workspace"))
+		return report(stdout, stderr, nil, usage("scope needs exactly one of turn|session|workingtree"))
 	}
 	svc, err := newService(*session)
 	if err != nil {
 		return report(stdout, stderr, nil, err)
 	}
-	view, err := svc.OpenScope(fs.Arg(0))
+	view, err := svc.OpenScope(canonicalScope(fs.Arg(0)))
 	return report(stdout, stderr, view, err)
 }
 
@@ -280,11 +301,12 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := newFlagSet("bundle build", stderr)
 	session := addSessionFlag(fs, "default")
-	scope := fs.String("scope", "turn", "turn, session or workspace")
+	scope := fs.String("scope", "turn", "turn, session or workingtree (workspace alias)")
 	if err := fs.Parse(args[1:]); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
+	*scope = canonicalScope(*scope)
 	svc, err := newService(*session)
 	if err != nil {
 		return report(stdout, stderr, nil, err)
@@ -300,11 +322,12 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 func runDiff(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("diff", stderr)
 	session := addSessionFlag(fs, "")
-	scope := fs.String("scope", "turn", "turn, session or workspace")
+	scope := fs.String("scope", "turn", "turn, session or workingtree (workspace alias)")
 	if err := fs.Parse(reorderArgs(args, map[string]bool{"--session": true, "-session": true, "--scope": true, "-scope": true})); err != nil {
 		fmt.Fprintln(stderr, "review:", err)
 		return 2
 	}
+	*scope = canonicalScope(*scope)
 	svc, err := newService(*session)
 	if err != nil {
 		fmt.Fprintln(stderr, "review:", err)
@@ -323,24 +346,20 @@ func runDiff(args []string, stdout, stderr io.Writer) int {
 }
 
 func runTUI(args []string, stdout, stderr io.Writer) int {
-	return runTUIEntry(args, stdout, stderr, false)
+	return runTUIEntry(args, stdout, stderr)
 }
 
-func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int {
-	explicitScope := false
-	for _, a := range args {
-		if a == "--scope" || a == "-scope" || strings.HasPrefix(a, "--scope=") || strings.HasPrefix(a, "-scope=") {
-			explicitScope = true
-		}
-	}
+func runTUIEntry(args []string, stdout, stderr io.Writer) int {
+	explicitScope := hasFlag(args, "--scope", "-scope")
+	explicitSession := hasFlag(args, "--session", "-session")
 	fs := newFlagSet("tui", stderr)
-	session := fs.String("session", "", "review session id (derived when omitted)")
-	scope := fs.String("scope", "turn", "turn, session or workspace")
+	session := fs.String("session", "", "review session id (default when omitted)")
+	scope := fs.String("scope", snapshot.ScopeWorkingTree, "turn, session or workingtree (workspace alias)")
 	handoff := fs.String("handoff", "", "handoff file path (optional outside Pi)")
 	headless := fs.Bool("headless", false, "run without a terminal")
 	action := fs.String("action", "none", "headless action: send, cancel or none")
 	delivery := fs.String("delivery", wire.DeliverySend, "send, steer or followUp")
-	watch := fs.Bool("watch", false, "reload workspace scope when the worktree changes")
+	watch := fs.Bool("watch", false, "reload workingtree scope when the worktree changes")
 	fs.Usage = func() { fmt.Fprint(stderr, tuiHelpText()) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -349,27 +368,27 @@ func runTUIEntry(args []string, stdout, stderr io.Writer, defaultEntry bool) int
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
+	if !explicitSession {
+		*session = "default"
+	}
+	*scope = canonicalScope(*scope)
 	if *watch {
-		if explicitScope && *scope != "workspace" {
-			return report(stdout, stderr, nil, usage("--watch only supports workspace scope"))
+		if explicitScope && *scope != snapshot.ScopeWorkingTree {
+			return report(stdout, stderr, nil, usage("--watch only supports workingtree scope"))
 		}
-		*scope = "workspace"
+		*scope = snapshot.ScopeWorkingTree
 	}
 	svc, err := newService(*session)
 	if err != nil {
 		return report(stdout, stderr, nil, err)
 	}
-	if *scope == "turn" {
+	if *scope == snapshot.ScopeTurn {
 		turns, err := svc.Snapshots.TurnSnapshots()
 		if err != nil {
 			return report(stdout, stderr, nil, err)
 		}
 		if len(turns) == 0 {
-			if defaultEntry {
-				*scope = "workspace"
-			} else {
-				return report(stdout, stderr, nil, fmt.Errorf("no turn snapshots yet: run the agent once, or use --scope workspace"))
-			}
+			return report(stdout, stderr, nil, fmt.Errorf("no turn snapshots yet: run the agent once, or use --scope workingtree"))
 		}
 	}
 	if *headless && *action == "none" {
@@ -643,19 +662,19 @@ func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
 }
 
 func tuiHelpText() string {
-	return `review [--scope turn|session|workspace] [--session S] [--handoff FILE]
+	return `review [--scope turn|session|workingtree] [--session S] [--handoff FILE]
 
-Open the review cockpit. With no arguments it uses turn scope, falling back to
-workspace when no snapshots exist. --session defaults to the current Pi session
-or the most recent session with snapshots. --handoff is optional: with Pi the
-extension passes it; without it, pressing s prints the bundle markdown to stdout.
+Open the review cockpit. With no arguments it opens workingtree scope with the
+local session id "default"; it never derives a session from the environment.
+--handoff is optional: with Pi the extension passes it; without it, pressing s
+prints the bundle markdown to stdout.
 
 Options:
-  --scope     turn | session | workspace (default turn)
-  --session   review session id
+  --scope     turn | session | workingtree (workspace alias; default workingtree)
+  --session   review session id (default when omitted)
   --handoff   write the handoff JSON atomically instead of printing markdown
   --delivery  send | steer | followUp (default send)
-  --watch     reload workspace scope when the worktree changes (debounced)
+  --watch     reload workingtree scope when the worktree changes (debounced)
 `
 }
 
@@ -664,16 +683,16 @@ func helpText() string {
 
 Usage:
   review version
-  review snapshot   [--session S] [--kind turn|workspace]
-  review scope      <turn|session|workspace> [--session S]
+  review snapshot   [--session S] [--kind turn|workingtree]  (workspace alias)
+  review scope      <turn|session|workingtree> [--session S]
   review tree       --at REF
   review file       PATH --at REF [--side new|old]
   review comment    add|list|update|delete ...
-  review bundle     build --session S [--scope turn|session|workspace]
-  review diff       [--scope turn|session|workspace] [--session S]   (raw patch)
+  review bundle     build --session S [--scope turn|session|workingtree]
+  review diff       [--scope turn|session|workingtree] [--session S]   (raw patch)
   review clean      [--session S]
   review rpc        --stdio
-  review            [--scope turn|session|workspace] [--session S] [--handoff FILE]
+  review            [--scope turn|session|workingtree] [--session S] [--handoff FILE]
   review tui        same flags as review; --help shows the short form
 
 Every non-interactive command writes one JSON document to stdout, except
@@ -682,7 +701,7 @@ Diagnostics go to stderr. Exit codes: 0 ok, 1 error, 2 usage.
 The cockpit is the only interactive surface; its handoff file is the Pi contract.
 
 Cockpit keys:
-  tab            cycle scope turn -> session -> workspace -> turn
+  tab            cycle scope turn -> session -> workingtree -> turn
   j/k            move down/up (files, content or queue)
   J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
   {/}            previous/next changed file

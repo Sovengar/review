@@ -15,10 +15,11 @@ a valid side of a diff. Every scope resolves to one or two immutable refs:
 | --- | --- |
 | `turn` | previous turn snapshot → current turn snapshot |
 | `session` | first turn snapshot → current turn snapshot |
-| `workspace` | `HEAD` → a workspace snapshot captured when the scope opens |
+| `workingtree` | `HEAD` → a workingtree snapshot captured when the scope opens |
 
-Opening `workspace` pays one snapshot; an already-open review keeps its ref even
-if the worktree moves. See
+Opening `workingtree` pays one snapshot; an already-open review keeps its ref even
+if the worktree moves. `workspace` is accepted as an alias everywhere a scope is
+accepted; the internal snapshot kind stays `workspace`. See
 [ADR 0001](docs/adr/0001-snapshot-refs-as-review-source-of-truth.md) for the
 discarded alternatives and the temp-index invariant.
 
@@ -39,16 +40,20 @@ Diagnostics go to stderr. Exit codes: `0` ok, `1` error, `2` usage.
 
 ```sh
 review version
-review snapshot   [--session S] [--kind turn|workspace]
-review scope      <turn|session|workspace> [--session S]
+review snapshot   [--session S] [--kind turn|workingtree]
+review scope      <turn|session|workingtree> [--session S]
 review tree       --at REF
 review file       PATH --at REF [--side new|old]
 review comment    add|list|update|delete ...
-review bundle     build --session S [--scope turn|session|workspace]
+review bundle     build --session S [--scope turn|session|workingtree]
 review clean      [--session S]
 review rpc        --stdio
-review tui        --scope turn|session|workspace --handoff FILE [--session S]
+review tui        --scope turn|session|workingtree --handoff FILE [--session S]
 ```
+
+With no scope, `review` and `review tui` open `workingtree`. A standalone review
+uses the local session id `default`; Pi always passes `--session` and `--scope`
+explicitly. `workspace` remains an alias for `workingtree`.
 
 Records carry an envelope `{v,type,id,ts}` plus their payload. Fields are
 append-only: unknown fields are ignored and preserved, and a breaking change
@@ -68,21 +73,21 @@ JSON object per line.
 - Comment writes are atomic and protected by `flock` for one operation at a time.
   Git work happens outside the lock.
 
-### Watching a workspace review
+### Watching a workingtree review
 
 ```sh
-review tui --scope workspace --watch
+review tui --scope workingtree --watch
 ```
 
-`--watch` polls the worktree (workspace scope only), waits for the changes to
-settle, then captures a fresh workspace snapshot and reloads the diff. It is
+`--watch` polls the worktree (workingtree scope only), waits for the changes to
+settle, then captures a fresh workingtree snapshot and reloads the diff. It is
 debounced; no stdout is written while the cockpit is running.
 
 For a pager-friendly escape hatch, pipe the raw patch instead of opening the
 cockpit:
 
 ```sh
-review diff --scope workspace | delta
+review diff --scope workingtree | delta
 ```
 
 `review diff` writes only the unified patch, no JSON and no colour, so any pager
@@ -129,8 +134,9 @@ It is not a repository artifact: this repo no longer ships `.pi/extensions/`.
 The user-owned installation is what Pi loads for every project.
 
 `/review` opens the last turn, `/review session` opens the whole session, and
-`/review workspace` pins a workspace snapshot. Optional `steer` / `followUp`
-select the Pi delivery mode. The binary is `$REVIEW_BIN`, falling back to
+`/review workingtree` pins a workingtree snapshot (the older `workspace` name is
+still accepted as an alias). Optional `steer` / `followUp` select the Pi
+delivery mode. The binary is `$REVIEW_BIN`, falling back to
 `review` on `PATH`.
 
 The extension snapshots on `agent_start` and `agent_settled`, suspends Pi's TUI

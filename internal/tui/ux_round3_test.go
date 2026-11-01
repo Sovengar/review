@@ -252,7 +252,7 @@ func TestTitleBarHasNoFilesCountOrRefNoiseByDefault(t *testing.T) {
 
 func TestTitleBarTruncatesInsteadOfWrapping(t *testing.T) {
 	_, m := fixture(t)
-	m.State.Scope = "workspace"
+	m.State.Scope = "workingtree"
 	m.State.Session = "abcdefghijklmnop"
 	m.State.InfoLine = true
 	for _, cols := range []int{20, 40, 80} {
@@ -325,7 +325,7 @@ func scopeFixture(t *testing.T) (*scopeFake, *Model) {
 		"session": {Scope: "session", Refs: wire.Refs{From: "s0", To: "s1"}, Files: []wire.FileDiff{
 			{Path: "b.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -2 +2 @@", NewStart: 2, Fingerprint: "b"}}},
 		}, Comments: []wire.Comment{{ID: "session-c", Path: "b.txt", StartLine: 2, Body: "session note", State: wire.StatePending}}},
-		"workspace": {Scope: "workspace", Refs: wire.Refs{From: "w0", To: "w1"}, Files: []wire.FileDiff{
+		"workingtree": {Scope: "workingtree", Refs: wire.Refs{From: "w0", To: "w1"}, Files: []wire.FileDiff{
 			{Path: "c.txt", Status: "modified"},
 		}, Comments: nil},
 	}
@@ -361,11 +361,11 @@ func TestScopeSwitchResetsSelectionAndComments(t *testing.T) {
 		t.Fatalf("comments did not switch: %+v", m.State.Comments)
 	}
 	m.Update(KeyMsg{Key: "tab"})
-	if m.State.Scope != "workspace" || m.State.File.Path != "c.txt" {
-		t.Fatalf("workspace switch: scope=%q file=%q", m.State.Scope, m.State.File.Path)
+	if m.State.Scope != "workingtree" || m.State.File.Path != "c.txt" {
+		t.Fatalf("workingtree switch: scope=%q file=%q", m.State.Scope, m.State.File.Path)
 	}
 	if len(m.State.Comments) != 0 {
-		t.Fatalf("workspace leaked comments: %+v", m.State.Comments)
+		t.Fatalf("workingtree leaked comments: %+v", m.State.Comments)
 	}
 	m.Update(KeyMsg{Key: "tab"})
 	if m.State.Scope != "turn" || m.State.File.Path != "a.txt" {
@@ -391,7 +391,7 @@ func TestScopeIsVisibleInTitleAndKeybindBar(t *testing.T) {
 	m.State.Width, m.State.Height = 160, 30
 	for _, tc := range []struct {
 		scope, title string
-	}{{"session", "SESSION"}, {"workspace", "WORKSPACE"}, {"turn", "TURN"}} {
+	}{{"session", "SESSION"}, {"workingtree", "WORKING TREE"}, {"turn", "TURN"}} {
 		m.Update(KeyMsg{Key: "tab"})
 		frame := Render(m.State)
 		if m.State.Scope != tc.scope {
@@ -899,7 +899,7 @@ func TestLayoutSurvivesScopeSwitchWithinTheRun(t *testing.T) {
 	}
 	m.Update(KeyMsg{Key: "tab"})
 	m.Update(KeyMsg{Key: "tab"})
-	if m.State.Scope != "workspace" || m.State.Layout != "split" || effectiveLayout(m.State) != "split" {
+	if m.State.Scope != "workingtree" || m.State.Layout != "split" || effectiveLayout(m.State) != "split" {
 		t.Fatalf("layout did not survive scope switch: scope=%q layout=%q", m.State.Scope, m.State.Layout)
 	}
 }

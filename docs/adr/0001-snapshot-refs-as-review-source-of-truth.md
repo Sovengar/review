@@ -3,6 +3,9 @@
 Status: accepted
 Date: 2026-10-31
 
+Naming note (UX round 5): the public CLI scope is now `workingtree`; `workspace`
+remains an accepted alias and the internal snapshot kind/ref prefix is unchanged.
+
 ## Context
 
 `review` must show an immutable diff of agent-authored work without committing,

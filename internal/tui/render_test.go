@@ -25,7 +25,7 @@ func checkFrame(t *testing.T, frame string, cols, rows int) {
 
 func richState() State {
 	view := wire.View{
-		Scope: "workspace",
+		Scope: "workingtree",
 		Refs:  wire.Refs{From: "refs/review/demo/session-with-a-very-long-name/t000001", To: "refs/review/demo/w000002"},
 		Files: []wire.FileDiff{
 			{
@@ -65,7 +65,7 @@ func richState() State {
 		{Path: "untracked.txt", Kind: "file"},
 	}}
 	return State{
-		Scope: "workspace", Session: "demo", View: view, Tree: tree,
+		Scope: "workingtree", Session: "demo", View: view, Tree: tree,
 		File: wire.File{Path: "src/main.go", Ref: "refs/review/demo/w000002", Language: "Go", Lines: []wire.FileLine{
 			{N: 1, Text: "package main"},
 			{N: 2, Text: "\tprintln(\"new\")"},

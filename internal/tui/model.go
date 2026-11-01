@@ -345,7 +345,7 @@ func (m *Model) switchScope(scope string) {
 }
 
 func (m *Model) cycleScope() {
-	order := []string{"turn", "session", "workspace"}
+	order := []string{"turn", "session", "workingtree"}
 	next := 0
 	for i, scope := range order {
 		if m.State.Scope == scope {

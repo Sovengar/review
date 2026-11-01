@@ -106,12 +106,19 @@ func TestResolveTurnSessionAndWorkspaceScopes(t *testing.T) {
 	if session.From != t1.Ref || session.To != t2.Ref {
 		t.Fatalf("session refs=%+v", session)
 	}
-	workspace, err := m.ResolveScope(ScopeWorkspace)
+	workingtree, err := m.ResolveScope(ScopeWorkingTree)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if workspace.From != head || workspace.To != WorkspaceRef("s", 1) {
-		t.Fatalf("workspace refs=%+v", workspace)
+	if workingtree.From != head || workingtree.To != WorkspaceRef("s", 1) {
+		t.Fatalf("workingtree refs=%+v", workingtree)
+	}
+	alias, err := m.ResolveScope(ScopeWorkspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alias.From != head || alias.To != WorkspaceRef("s", 2) {
+		t.Fatalf("workspace alias refs=%+v", alias)
 	}
 	if _, err := m.ResolveScope("bogus"); err == nil {
 		t.Fatal("unknown scope accepted")
@@ -147,11 +154,11 @@ func TestResolveWorkspaceOnUnbornHead(t *testing.T) {
 	git(t, dir, "init", "-q", "-b", "main")
 	os.WriteFile(filepath.Join(dir, "first.txt"), []byte("first\n"), 0o644)
 	m, _ := New(repo(t, dir), "s")
-	refs, err := m.ResolveScope(ScopeWorkspace)
+	refs, err := m.ResolveScope(ScopeWorkingTree)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if refs.From != gitx.EmptyTree || refs.To != WorkspaceRef("s", 1) {
-		t.Fatalf("unborn workspace refs=%+v", refs)
+		t.Fatalf("unborn workingtree refs=%+v", refs)
 	}
 }

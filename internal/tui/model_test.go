@@ -99,6 +99,7 @@ func TestBinaryAndOversizedFilesShowMessageAndCannotComment(t *testing.T) {
 	if err := m.beginComment(wire.ScopeLine); err == nil {
 		t.Fatal("binary comment allowed")
 	}
+	m.Update(KeyMsg{Key: "e"})
 	m.State.FileCursor = 1
 	m.Update(KeyMsg{Key: "enter"})
 	if !strings.Contains(Render(m.State), "1 MiB") {

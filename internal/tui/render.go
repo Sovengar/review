@@ -61,11 +61,10 @@ func Render(s State) string {
 		}
 	}
 
-	showFiles, showContent, showQueue := !s.HiddenFiles, !s.HiddenContent, !s.HiddenQueue
-	filesW, queueW, contentW := paneWidths(cols, showFiles, showContent, showQueue)
+	showFiles, showContent := !s.HiddenFiles, !s.HiddenContent
+	filesW, contentW := paneWidths(cols, showFiles, showContent)
 	files := renderFilesPane(s, filesW, bodyH, t)
 	content := renderContentPane(s, contentW, bodyH, t)
-	queue := renderQueuePane(s, queueW, bodyH, t)
 	body := make([]string, bodyH)
 	for i := 0; i < bodyH; i++ {
 		var line strings.Builder
@@ -75,10 +74,10 @@ func Render(s State) string {
 		if showContent {
 			line.WriteString(content[i])
 		}
-		if showQueue {
-			line.WriteString(queue[i])
-		}
 		body[i] = line.String()
+	}
+	if !s.HiddenQueue {
+		overlayComments(s, body, cols, bodyH, t)
 	}
 
 	lines := make([]string, 0, rows)
@@ -91,21 +90,16 @@ func Render(s State) string {
 	return normaliseFrame(lines, cols, rows)
 }
 
-func paneWidths(cols int, showFiles, showContent, showQueue bool) (files, queue, content int) {
-	if !showFiles && !showContent && !showQueue {
+func paneWidths(cols int, showFiles, showContent bool) (files, content int) {
+	if !showFiles && !showContent {
 		showContent = true
 	}
-	if showContent && !showFiles && !showQueue {
-		return 0, 0, cols
+	if showContent && !showFiles {
+		return 0, cols
 	}
 	if !showContent {
-		if showFiles && showQueue {
-			files = cols / 2
-			queue = cols - files
-		} else if showFiles {
+		if showFiles {
 			files = cols
-		} else if showQueue {
-			queue = cols
 		}
 		return
 	}
@@ -115,34 +109,57 @@ func paneWidths(cols int, showFiles, showContent, showQueue bool) (files, queue,
 			files = 20
 		}
 	}
-	if showQueue {
-		queue = cols / 3
-		if queue < 24 {
-			queue = 24
-		}
-	}
-	content = cols - files - queue
+	content = cols - files
 	if content < 20 {
 		content = 20
-		if showFiles && showQueue {
-			files = (cols - content) / 2
-			queue = cols - content - files
-		} else if showFiles {
+		if showFiles {
 			files = cols - content
-		} else if showQueue {
-			queue = cols - content
 		}
 	}
 	if files < 0 {
 		files = 0
 	}
-	if queue < 0 {
-		queue = 0
-	}
 	if content < 0 {
 		content = 0
 	}
 	return
+}
+
+// overlayComments places the comments box over the body without shrinking the
+// explorer or the diff pane.
+func overlayComments(s State, body []string, cols, bodyH int, t theme) {
+	queueH := bodyH - 2
+	if queueH > 24 {
+		queueH = 24
+	}
+	if queueH < 3 {
+		queueH = 3
+	}
+	if queueH > bodyH {
+		queueH = bodyH
+	}
+	queueW := cols / 2
+	if queueW < 40 {
+		queueW = 40
+	}
+	if queueW > cols-4 {
+		queueW = cols - 4
+	}
+	if queueW < 8 {
+		queueW = 8
+	}
+	box := renderQueuePane(s, queueW, queueH, t)
+	x := maxInt(0, (cols-queueW)/2)
+	y := maxInt(0, (bodyH-queueH)/2)
+	for i, line := range box {
+		row := y + i
+		if row < 0 || row >= len(body) {
+			continue
+		}
+		left := ansi.Truncate(body[row], x, "")
+		right := ansi.TruncateLeft(body[row], x+ansi.StringWidth(line), "")
+		body[row] = fit(left+line+right, cols)
+	}
 }
 
 func normaliseFrame(lines []string, cols, rows int) string {
@@ -199,16 +216,6 @@ func shortRef(ref string) string {
 	return r
 }
 
-func scopeSegment(s State) string {
-	label := func(scope string) string {
-		if s.Scope == scope {
-			return "[" + strings.ToUpper(scope) + "]"
-		}
-		return scope
-	}
-	return "1 " + label("turn") + " · 2 " + label("session") + " · 3 " + label("workspace")
-}
-
 func layoutSegment(s State) string {
 	if s.Layout == "" {
 		return "unified"
@@ -240,23 +247,22 @@ func keybindContextEntries(s State) []keybind {
 	case s.Focus == PaneFiles:
 		return []keybind{
 			{"j/k", "move"}, {"enter", "open"}, {"{/}", "file"}, {"e", "explorer"},
-			{"E", "content"}, {"Q", "comments"}, {"i", "info"}, {"/ n/N", "search"},
-			{"v", "layout"}, {"tab", "focus"}, {"a", "notes"}, {"1/2/3", "scope"},
+			{"Q", "comments"}, {"i", "info"}, {"/ n/N", "search"},
+			{"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
 		}
 	case s.Focus == PaneQueue:
 		return []keybind{
 			{"j/k", "move"}, {"enter", "jump"}, {"x", "delete"}, {"Q", "comments"},
-			{"e", "explorer"}, {"E", "content"}, {"i", "info"}, {"/ n/N", "search"},
-			{"v", "layout"}, {"tab", "focus"}, {"a", "notes"}, {"1/2/3", "scope"},
+			{"e", "explorer"}, {"i", "info"}, {"/ n/N", "search"},
+			{"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
 		}
 	default:
 		return []keybind{
-			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "cmt"}, {"C", "file"},
-			{"[/]", "note"}, {"p", "view"}, {"O", "edit"}, {"x", "del"},
-			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"}, {"E", "content"},
+			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "comment line/hunk"}, {"C", "comment file"},
+			{"[/]", "note"}, {"p", "view"}, {"E", "edit"}, {"x", "del"},
+			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"},
 			{"Q", "comments"}, {"i", "info"},
-			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "focus"}, {"a", "notes"},
-			{"1/2/3", "scope"},
+			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
 		}
 	}
 }

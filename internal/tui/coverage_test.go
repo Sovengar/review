@@ -39,15 +39,16 @@ func (e *errService) OpenFile(ref, path, side string) (wire.File, error) {
 
 func TestUpdateNavigationEditorAndQueueDelete(t *testing.T) {
 	svc, m := fixture(t)
-	m.Update(KeyMsg{Key: "tab"})
-	if m.State.Focus != PaneContent {
-		t.Fatalf("focus=%v", m.State.Focus)
+	m.Update(KeyMsg{Key: "enter"})
+	if m.State.Focus != PaneContent || !m.State.HiddenFiles {
+		t.Fatalf("enter should collapse explorer and focus diff: focus=%v hidden=%v", m.State.Focus, m.State.HiddenFiles)
 	}
 	m.Update(KeyMsg{Key: "j"})
 	m.Update(KeyMsg{Key: "down"})
 	m.Update(KeyMsg{Key: "k"})
 	m.Update(KeyMsg{Key: "up"})
-	m.Update(KeyMsg{Key: "tab"})
+	m.State.HiddenQueue = true
+	m.Update(KeyMsg{Key: "Q"})
 	if m.State.Focus != PaneQueue {
 		t.Fatalf("focus=%v", m.State.Focus)
 	}
@@ -57,8 +58,7 @@ func TestUpdateNavigationEditorAndQueueDelete(t *testing.T) {
 	if len(svc.deleted) != 1 || svc.deleted[0] != "c1" {
 		t.Fatalf("deleted=%v", svc.deleted)
 	}
-	m.Update(KeyMsg{Key: "tab"})
-	m.Update(KeyMsg{Key: "tab"})
+	m.Update(KeyMsg{Key: "Q"})
 	if m.State.Focus != PaneContent {
 		t.Fatalf("focus=%v", m.State.Focus)
 	}

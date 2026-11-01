@@ -54,7 +54,7 @@ func TestExpandedDiffShowsUnchangedLinesBetweenHunks(t *testing.T) {
 			}},
 		}}},
 	}
-	s := State{View: view, File: wire.File{Path: "a.txt", Lines: lines}, Scope: "turn", Width: 120, Height: 40, Focus: PaneContent}
+	s := State{View: view, File: wire.File{Path: "a.txt", Lines: lines}, Scope: "turn", Width: 120, Height: 40, Focus: PaneContent, HiddenQueue: true}
 	frame := Render(s)
 	for _, want := range []string{"@@ -1,1 +1,1 @@", "@@ -10,1 +10,1 @@", "line-e", "line-i", "line-l"} {
 		if !strings.Contains(frame, want) {
@@ -98,7 +98,7 @@ func TestKeybindsNameExplorerContentAndCommentsSeparately(t *testing.T) {
 	m.State.Focus = PaneContent
 	m.State.Width, m.State.Height = 200, 40
 	text := stripANSIForLog(Render(m.State))
-	for _, want := range []string{"e explorer", "E content", "Q comments"} {
+	for _, want := range []string{"e explorer", "E edit", "Q comments"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("keybinds missing %q:\n%s", want, text)
 		}

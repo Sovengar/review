@@ -142,7 +142,7 @@ func TestInlineCommentMarkerOnCommentedLine(t *testing.T) {
 		},
 	}
 	s := State{View: view, File: wire.File{Path: "a.txt", Language: "text"}, Comments: view.Comments,
-		Scope: "turn", Session: "s", Width: 120, Height: 40, Focus: PaneContent}
+		Scope: "turn", Session: "s", Width: 120, Height: 40, Focus: PaneContent, HiddenQueue: true}
 	frame := Render(s)
 	var line2 string
 	for _, line := range strings.Split(frame, "\n") {
@@ -170,6 +170,7 @@ func TestInlineCommentMarkerOnCommentedLine(t *testing.T) {
 	s.Comments = view.Comments
 	s.Editor = true
 	s.LineCursor = 1
+	s.HiddenQueue = false
 	frame = Render(s)
 	if strings.Count(frame, "inline body") != 1 {
 		t.Fatalf("editor did not replace the inline marker (body should remain only in the queue):\n%s", frame)
@@ -340,7 +341,7 @@ func TestDiffPresentationFileHeaderHunkNumbersAndDeclarations(t *testing.T) {
 		Comments: []wire.Comment{{ID: "f", Path: "a.txt", Scope: wire.ScopeFile, Body: "whole file", State: wire.StatePending}},
 	}
 	s := State{View: view, File: wire.File{Path: "a.txt", Lines: lines}, Comments: view.Comments,
-		Scope: "turn", Session: "s", Width: 140, Height: 40, Focus: PaneContent}
+		Scope: "turn", Session: "s", Width: 140, Height: 40, Focus: PaneContent, HiddenQueue: true}
 	frame := Render(s)
 	for _, want := range []string{"a.txt", "+2 -1", "hunk 1/3", "hunk 2/3", "func main() {", "whole file", "─"} {
 		if !strings.Contains(frame, want) {

@@ -174,13 +174,11 @@ func (m *Model) Update(msg KeyMsg) bool {
 		}
 		return true
 	case "tab":
-		m.tabFocus()
+		m.cycleScope()
 	case "e":
-		m.togglePane(PaneFiles)
-	case "E":
-		m.togglePane(PaneContent)
+		m.toggleExplorer()
 	case "Q":
-		m.togglePane(PaneQueue)
+		m.toggleComments()
 	case "i":
 		m.State.InfoLine = !m.State.InfoLine
 	case "p":
@@ -195,12 +193,6 @@ func (m *Model) Update(msg KeyMsg) bool {
 			m.State.Message = "agent notes: hidden"
 		}
 		m.clampQueueCursor()
-	case "1":
-		m.switchScope("turn")
-	case "2":
-		m.switchScope("session")
-	case "3":
-		m.switchScope("workspace")
 	case "j", "down":
 		m.move(1)
 	case "k", "up":
@@ -229,7 +221,7 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.gotoFile(-1)
 	case "enter":
 		if m.State.Focus == PaneFiles {
-			m.LoadSelection()
+			m.openSelectedFile()
 		}
 	case "c":
 		scope := wire.ScopeLine
@@ -352,49 +344,67 @@ func (m *Model) switchScope(scope string) {
 	}
 }
 
-func (m *Model) visible(p Pane) bool {
-	switch p {
-	case PaneFiles:
-		return !m.State.HiddenFiles
-	case PaneContent:
-		return !m.State.HiddenContent
-	case PaneQueue:
-		return !m.State.HiddenQueue
-	}
-	return false
-}
-
-func (m *Model) tabFocus() {
-	for i := 1; i <= 4; i++ {
-		p := Pane((int(m.State.Focus) + i) % 4)
-		if m.visible(p) {
-			m.State.Focus = p
-			return
+func (m *Model) cycleScope() {
+	order := []string{"turn", "session", "workspace"}
+	next := 0
+	for i, scope := range order {
+		if m.State.Scope == scope {
+			next = (i + 1) % len(order)
+			break
 		}
 	}
+	m.switchScope(order[next])
 }
 
-func (m *Model) togglePane(p Pane) {
-	switch p {
-	case PaneFiles:
-		m.State.HiddenFiles = !m.State.HiddenFiles
-	case PaneContent:
-		m.State.HiddenContent = !m.State.HiddenContent
-	case PaneQueue:
-		m.State.HiddenQueue = !m.State.HiddenQueue
+// openSelectedFile collapses the explorer and gives the diff pane the focus.
+func (m *Model) openSelectedFile() {
+	if m.selectedPath() == "" {
+		return
 	}
-	if !m.visible(PaneFiles) && !m.visible(PaneContent) && !m.visible(PaneQueue) {
+	m.LoadSelection()
+	m.State.HiddenFiles = true
+	m.State.HiddenContent = false
+	m.State.Focus = PaneContent
+}
+
+// toggleExplorer expands the explorer from the diff pane and focuses it, or
+// collapses it when the explorer already owns the focus.
+func (m *Model) toggleExplorer() {
+	if m.State.Focus != PaneFiles {
+		m.State.HiddenFiles = false
 		m.State.HiddenContent = false
-		m.State.Message = "content pane re-shown: at least one pane stays visible"
+		m.State.Focus = PaneFiles
+		return
 	}
-	if !m.visible(m.State.Focus) {
-		for _, candidate := range []Pane{PaneContent, PaneFiles, PaneQueue} {
-			if m.visible(candidate) {
-				m.State.Focus = candidate
-				break
-			}
-		}
+	m.State.HiddenFiles = true
+	m.State.HiddenContent = false
+	m.State.Focus = PaneContent
+}
+
+func (m *Model) toggleComments() {
+	if m.State.HiddenQueue {
+		m.State.HiddenQueue = false
+		m.State.Focus = PaneQueue
+		m.clampQueueCursor()
+		return
 	}
+	m.State.HiddenQueue = true
+	if m.State.Focus == PaneQueue {
+		m.focusVisiblePane()
+	}
+}
+
+func (m *Model) focusVisiblePane() {
+	if !m.State.HiddenContent {
+		m.State.Focus = PaneContent
+		return
+	}
+	if !m.State.HiddenFiles {
+		m.State.Focus = PaneFiles
+		return
+	}
+	m.State.HiddenContent = false
+	m.State.Focus = PaneContent
 }
 
 func isAgentComment(c wire.Comment) bool { return c.Author == wire.AuthorAgent }

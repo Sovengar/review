@@ -682,21 +682,22 @@ Diagnostics go to stderr. Exit codes: 0 ok, 1 error, 2 usage.
 The cockpit is the only interactive surface; its handoff file is the Pi contract.
 
 Cockpit keys:
-  tab            cycle focus through the visible panes
+  tab            cycle scope turn -> session -> workspace -> turn
   j/k            move down/up (files, content or queue)
   J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
   {/}            previous/next changed file
   g/G            first/last line of the content
   /              search the scope; enter jumps, n/N move, esc clears
   [ / ]          previous/next comment
-  enter          open the selected file (selection loads automatically)
+  enter          open the selected file and focus the diff pane
   a              toggle agent notes (hidden by default)
   p              toggle the current file between diff and full-file view
   v              cycle the layout unified -> split -> auto
-  c              comment on the line, or on the hunk header under the cursor
+  c              comment on the line or hunk header under the cursor
   C              comment on the whole file
-  e/E/Q          toggle the files/content/queue panes
-  O              open $EDITOR at the current file and line
+  e              toggle the explorer pane
+  E              open $EDITOR at the current file and line
+  Q              toggle the floating comments overlay
   x              delete the selected queued comment
   s              send (or print the bundle when there is no handoff file)
   q              cancel

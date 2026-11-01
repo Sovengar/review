@@ -61,7 +61,7 @@ func Run(svc Service, session, scope, handoffPath, delivery string, finish func(
 	return run(svc, session, scope, handoffPath, delivery, finish, nil, false)
 }
 
-// RunWithEditor behaves like Run and additionally handles "e" by suspending the
+// RunWithEditor behaves like Run and additionally handles "E" by suspending the
 // renderer, restoring the terminal, running editor with stdio inherited, then
 // resuming the exact same state.
 func RunWithEditor(svc Service, session, scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error) error {
@@ -166,7 +166,7 @@ func run(svc Service, session, scope, handoffPath, delivery string, finish func(
 	}
 	dispatch := func(keys []string) (done bool) {
 		for _, key := range keys {
-			if key == "O" && editor != nil && !m.State.Editor {
+			if key == "E" && editor != nil && !m.State.Editor {
 				path, line, err := m.EditorTarget()
 				if err != nil {
 					m.State.Message = err.Error()

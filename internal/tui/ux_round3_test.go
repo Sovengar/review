@@ -131,35 +131,42 @@ func TestPaneTogglesReLayoutAndFrameStaysExact(t *testing.T) {
 	}
 }
 
-func TestCannotHideEveryPaneAndFocusFollowsVisibility(t *testing.T) {
+func TestExplorerToggleKeepsFocusAndLayoutConsistent(t *testing.T) {
 	_, m := fixture(t)
 	m.State.Focus = PaneFiles
 	m.Update(KeyMsg{Key: "e"})
-	if m.State.Focus != PaneContent {
-		t.Fatalf("focus stayed on hidden files pane: %v", m.State.Focus)
+	if m.State.Focus != PaneContent || !m.State.HiddenFiles {
+		t.Fatalf("e should collapse the explorer and focus the diff: focus=%v hidden=%v", m.State.Focus, m.State.HiddenFiles)
 	}
+	m.State.HiddenQueue = true
 	m.Update(KeyMsg{Key: "Q"})
-	m.Update(KeyMsg{Key: "E"})
-	if m.State.HiddenContent {
-		t.Fatal("hiding the last pane left every pane hidden")
+	if m.State.Focus != PaneQueue {
+		t.Fatalf("Q should focus the comments overlay: %v", m.State.Focus)
 	}
-	if m.State.Message != "content pane re-shown: at least one pane stays visible" {
-		t.Fatalf("message=%q", m.State.Message)
+	m.Update(KeyMsg{Key: "e"})
+	if m.State.Focus != PaneFiles || m.State.HiddenFiles {
+		t.Fatalf("e from comments should expand the explorer: focus=%v hidden=%v", m.State.Focus, m.State.HiddenFiles)
 	}
-	if !strings.Contains(Render(m.State), "content pane re-shown") {
-		t.Fatal("reason not visible in the footer")
+	m.Update(KeyMsg{Key: "e"})
+	if m.State.Focus != PaneContent || !m.State.HiddenFiles {
+		t.Fatalf("e from explorer should collapse it again: focus=%v hidden=%v", m.State.Focus, m.State.HiddenFiles)
 	}
 }
 
-func TestEditorHandoffUsesOAndETogglesFiles(t *testing.T) {
+func TestEditorHandoffUsesEExactLineAndOIsNoOp(t *testing.T) {
 	_, m := fixture(t)
-	m.Update(KeyMsg{Key: "e"})
-	if !m.State.HiddenFiles || m.State.Editor {
-		t.Fatalf("e should hide files, not open the editor: hidden=%v editor=%v", m.State.HiddenFiles, m.State.Editor)
-	}
-	m.State.HiddenFiles = false
+	m.State.HiddenFiles = true
 	m.State.Focus = PaneContent
 	m.State.LineCursor = 1
+	before := m.State
+	m.Update(KeyMsg{Key: "O"})
+	if m.State.Focus != before.Focus || m.State.LineCursor != before.LineCursor || m.State.HiddenContent != before.HiddenContent || m.State.Editor != before.Editor {
+		t.Fatalf("O should do nothing: before=%+v after=%+v", before, m.State)
+	}
+	m.Update(KeyMsg{Key: "E"})
+	if m.State.HiddenContent || m.State.Editor {
+		t.Fatalf("E must not toggle content or open the inline editor: hidden=%v editor=%v", m.State.HiddenContent, m.State.Editor)
+	}
 	path, line, err := m.EditorTarget()
 	if err != nil || path != "a.txt" || line != 2 {
 		t.Fatalf("editor target=%q,%d,%v", path, line, err)
@@ -172,9 +179,9 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		setup func(*Model)
 		keys  []string
 	}{
-		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "E", "Q", "i", "/", "n", "N", "v", "a", "1", "2", "3", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "p", "O", "e", "E", "Q", "i", "/", "n", "N", "v", "a", "1", "2", "3", "tab", "s", "q"}},
-		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "E", "i", "/", "n", "N", "v", "a", "1", "2", "3", "tab", "s", "q"}},
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "Q", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "p", "E", "e", "Q", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
 		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",
@@ -340,6 +347,10 @@ func TestScopeSwitchResetsSelectionAndComments(t *testing.T) {
 	m.State.HunkCursor = 1
 	m.State.QueueCursor = 1
 	m.Update(KeyMsg{Key: "2"})
+	if m.State.Scope != "turn" || m.State.File.Path != "a.txt" {
+		t.Fatalf("number keys must not switch scope: scope=%q file=%q", m.State.Scope, m.State.File.Path)
+	}
+	m.Update(KeyMsg{Key: "tab"})
 	if m.State.Scope != "session" || m.State.File.Path != "b.txt" || m.State.FileCursor != 0 {
 		t.Fatalf("session switch: scope=%q file=%q cursor=%d", m.State.Scope, m.State.File.Path, m.State.FileCursor)
 	}
@@ -349,14 +360,14 @@ func TestScopeSwitchResetsSelectionAndComments(t *testing.T) {
 	if len(m.State.Comments) != 1 || m.State.Comments[0].ID != "session-c" {
 		t.Fatalf("comments did not switch: %+v", m.State.Comments)
 	}
-	m.Update(KeyMsg{Key: "3"})
+	m.Update(KeyMsg{Key: "tab"})
 	if m.State.Scope != "workspace" || m.State.File.Path != "c.txt" {
 		t.Fatalf("workspace switch: scope=%q file=%q", m.State.Scope, m.State.File.Path)
 	}
 	if len(m.State.Comments) != 0 {
 		t.Fatalf("workspace leaked comments: %+v", m.State.Comments)
 	}
-	m.Update(KeyMsg{Key: "1"})
+	m.Update(KeyMsg{Key: "tab"})
 	if m.State.Scope != "turn" || m.State.File.Path != "a.txt" {
 		t.Fatalf("turn switch: scope=%q file=%q", m.State.Scope, m.State.File.Path)
 	}
@@ -365,14 +376,12 @@ func TestScopeSwitchResetsSelectionAndComments(t *testing.T) {
 
 func TestScopeSwitchFailureStaysPutAndExplains(t *testing.T) {
 	svc, m := scopeFixture(t)
-	svc.errs["turn"] = errors.New("no turn snapshots")
-	m.Update(KeyMsg{Key: "2"})
-	before := m.State.Scope
-	m.Update(KeyMsg{Key: "1"})
-	if m.State.Scope != before {
+	svc.errs["session"] = errors.New("no session snapshots")
+	m.Update(KeyMsg{Key: "tab"})
+	if m.State.Scope != "turn" {
 		t.Fatalf("failed switch moved scope to %q", m.State.Scope)
 	}
-	if !strings.Contains(m.State.Message, "no turn snapshots") || !strings.Contains(Render(m.State), "no turn snapshots") {
+	if !strings.Contains(m.State.Message, "no session snapshots") || !strings.Contains(Render(m.State), "no session snapshots") {
 		t.Fatalf("failure reason missing: %q", m.State.Message)
 	}
 }
@@ -381,15 +390,24 @@ func TestScopeIsVisibleInTitleAndKeybindBar(t *testing.T) {
 	_, m := scopeFixture(t)
 	m.State.Width, m.State.Height = 160, 30
 	for _, tc := range []struct {
-		key, scope, title string
-	}{{"1", "turn", "TURN"}, {"2", "session", "SESSION"}, {"3", "workspace", "WORKSPACE"}} {
-		m.Update(KeyMsg{Key: tc.key})
+		scope, title string
+	}{{"session", "SESSION"}, {"workspace", "WORKSPACE"}, {"turn", "TURN"}} {
+		m.Update(KeyMsg{Key: "tab"})
 		frame := Render(m.State)
+		if m.State.Scope != tc.scope {
+			t.Fatalf("tab reached scope %q, want %q", m.State.Scope, tc.scope)
+		}
 		if !strings.Contains(strings.Split(frame, "\n")[0], tc.title) {
 			t.Fatalf("%s missing from title:\n%s", tc.title, frame)
 		}
-		if !strings.Contains(frame, "["+tc.title+"]") {
-			t.Fatalf("%s not highlighted in keybind bar:\n%s", tc.title, frame)
+	}
+	text := keybindText(m.State)
+	if !strings.Contains(text, "tab scope") {
+		t.Fatalf("keybind bar does not advertise tab scope: %q", text)
+	}
+	for _, stale := range []string{"1/2/3 scope", "tab focus"} {
+		if strings.Contains(text, stale) {
+			t.Fatalf("stale keybind %q remains: %q", stale, text)
 		}
 	}
 }
@@ -879,7 +897,8 @@ func TestLayoutSurvivesScopeSwitchWithinTheRun(t *testing.T) {
 	if m.State.Layout != "split" {
 		t.Fatal("layout not set")
 	}
-	m.Update(KeyMsg{Key: "3"})
+	m.Update(KeyMsg{Key: "tab"})
+	m.Update(KeyMsg{Key: "tab"})
 	if m.State.Scope != "workspace" || m.State.Layout != "split" || effectiveLayout(m.State) != "split" {
 		t.Fatalf("layout did not survive scope switch: scope=%q layout=%q", m.State.Scope, m.State.Layout)
 	}

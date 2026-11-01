@@ -703,7 +703,16 @@ func TestPTYEditorHandoffRestoresTerminalAndCursor(t *testing.T) {
 	}, 3*time.Second)
 	beforeFrame := latestFrame(before)
 
+	drawsBeforeO := strings.Count(p.transcript(), "\x1b[H")
 	p.write("O")
+	p.waitFor(func(s string) bool {
+		return strings.Count(s, "\x1b[H") > drawsBeforeO && latestFrame(s) == beforeFrame
+	}, 3*time.Second)
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("O must not invoke the editor (stat err=%v)", err)
+	}
+
+	p.write("E")
 	after := p.waitFor(func(s string) bool {
 		marker := strings.LastIndex(s, "EDITOR-RAN")
 		draw := strings.LastIndex(s, "\x1b[H")

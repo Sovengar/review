@@ -43,7 +43,7 @@ func TestRepoRelativePathIsConsistentAcrossHeadersQueueAndTree(t *testing.T) {
 	if !strings.Contains(queueRow, "pkg/b.go") {
 		t.Fatalf("queue row does not use the repo-relative path:\n%s", frame)
 	}
-	filesW, _, _ := paneWidths(120, true, true, true)
+	filesW, _ := paneWidths(120, true, true)
 	foundTree := false
 	for _, line := range strings.Split(frame, "\n") {
 		if len(line) > filesW && strings.Contains(line[:filesW], "pkg/b.go") {

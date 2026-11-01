@@ -103,6 +103,7 @@ func TestNoFilesAndErrorBranches(t *testing.T) {
 	if err := m.beginComment(wire.ScopeLine); err == nil {
 		t.Fatal("comment with no file should fail")
 	}
+	m.State.HiddenQueue = false
 	out := Render(m.State)
 	if !strings.Contains(out, "(no changes)") || !strings.Contains(out, "select a file") || !strings.Contains(out, "(no comments)") {
 		t.Fatalf("empty render:\n%s", out)

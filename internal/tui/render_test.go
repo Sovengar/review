@@ -87,7 +87,7 @@ func TestRenderColoredRichFrameCoversAllPanesAndSyntax(t *testing.T) {
 		if !strings.Contains(frame, "\x1b[38;") {
 			t.Fatalf("focus %v lost colour", focus)
 		}
-		for _, want := range []string{"Explorer", "diff", "queue (4)", "[pending]", "[stale]", "[sent]", "[resolved]", "+2 -1"} {
+		for _, want := range []string{"Explorer", "src/main.go", "Comments 4", "[pending]", "[stale]", "[sent]", "[resolved]", "+2 -1"} {
 			if !strings.Contains(frame, want) {
 				t.Fatalf("focus %v missing %q\n%s", focus, want, frame)
 			}

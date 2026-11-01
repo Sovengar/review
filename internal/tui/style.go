@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
@@ -20,6 +21,7 @@ const (
 	cText    = "252"
 	cDim     = "245"
 	cBorder  = "238"
+	cRule    = "236"
 	cActive  = "212"
 	cAdd     = "114"
 	cDel     = "203"
@@ -125,13 +127,34 @@ func lexerFor(path, language string) chroma.Lexer {
 	return nil
 }
 
+var (
+	highlightMu     sync.Mutex
+	highlightCache  = make(map[string]map[string]string)
+	highlightCached int
+)
+
+const highlightCacheLimit = 16384
+
 // highlightLine applies terminal256 Chroma highlighting to one line. The
 // lexer is deliberately run per line so gutter alignment and line numbers stay
 // under our control; multi-line constructs fall back to token-level colour.
+// Results are memoised: moving the cursor must not re-tokenise the whole file.
 func highlightLine(t theme, lexer chroma.Lexer, text string) string {
-	if !t.enabled || lexer == nil || syntaxStyle == nil {
+	if !t.enabled || lexer == nil || syntaxStyle == nil || text == "" {
 		return text
 	}
+	name := ""
+	if cfg := lexer.Config(); cfg != nil {
+		name = cfg.Name
+	}
+	highlightMu.Lock()
+	if byText := highlightCache[name]; byText != nil {
+		if cached, ok := byText[text]; ok {
+			highlightMu.Unlock()
+			return cached
+		}
+	}
+	highlightMu.Unlock()
 	it, err := lexer.Tokenise(nil, text)
 	if err != nil {
 		return text
@@ -158,5 +181,19 @@ func highlightLine(t theme, lexer chroma.Lexer, text string) string {
 		}
 		b.WriteString(st.Render(value))
 	}
-	return b.String()
+	out := b.String()
+	highlightMu.Lock()
+	if highlightCached >= highlightCacheLimit {
+		highlightCache = make(map[string]map[string]string)
+		highlightCached = 0
+	}
+	byText := highlightCache[name]
+	if byText == nil {
+		byText = make(map[string]string)
+		highlightCache[name] = byText
+	}
+	byText[text] = out
+	highlightCached++
+	highlightMu.Unlock()
+	return out
 }

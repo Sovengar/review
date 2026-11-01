@@ -342,7 +342,7 @@ func TestDiffPresentationFileHeaderHunkNumbersAndDeclarations(t *testing.T) {
 	s := State{View: view, File: wire.File{Path: "a.txt", Lines: lines}, Comments: view.Comments,
 		Scope: "turn", Session: "s", Width: 140, Height: 40, Focus: PaneContent}
 	frame := Render(s)
-	for _, want := range []string{"diff  a.txt", "+2 -1", "hunk 1/3", "hunk 2/3", "func main() {", "whole file", "─"} {
+	for _, want := range []string{"a.txt", "+2 -1", "hunk 1/3", "hunk 2/3", "func main() {", "whole file", "─"} {
 		if !strings.Contains(frame, want) {
 			t.Fatalf("frame missing %q:\n%s", want, frame)
 		}

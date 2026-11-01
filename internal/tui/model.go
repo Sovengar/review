@@ -105,12 +105,13 @@ func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model
 		cache:         make(map[string]wire.File),
 		presentations: make(map[string]string),
 		State: State{
-			Scope:    scope,
-			Session:  session,
-			View:     view,
-			Tree:     tree,
-			Comments: view.Comments,
-			Focus:    PaneFiles,
+			Scope:       scope,
+			Session:     session,
+			View:        view,
+			Tree:        tree,
+			Comments:    view.Comments,
+			Focus:       PaneFiles,
+			HiddenQueue: true,
 		},
 	}
 	if len(view.Files) > 0 {

@@ -158,6 +158,10 @@ func latestFrame(out string) string {
 	return parts[len(parts)-1]
 }
 
+func latestPlainFrame(out string) string {
+	return stripANSIForLog(latestFrame(out))
+}
+
 func frameLines(frame string) []string {
 	frame = strings.TrimSuffix(frame, "\r")
 	lines := strings.Split(frame, "\n")
@@ -252,7 +256,7 @@ func assertFrame(t *testing.T, frame string, cols, rows int) {
 			t.Fatalf("line %d width %d > cols %d: %q", i, w, cols, line)
 		}
 	}
-	for _, title := range []string{"Explorer", "diff", "queue"} {
+	for _, title := range []string{"Explorer"} {
 		if !strings.Contains(frame, title) {
 			t.Fatalf("frame missing pane title %q\n%s", title, frame)
 		}
@@ -292,7 +296,7 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 	p := startPTY(t, dir, 120, 40, []string{"TERM=xterm-256color"}, "sh", "-c", script, "sh", bin, handoff)
 
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return strings.Contains(f, "Explorer") && len(frameLines(f)) == 40
 	}, 5*time.Second)
 
@@ -301,28 +305,33 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 	if strings.Count(frame, "\x1b[38;") == 0 {
 		t.Fatalf("no 256-colour sequences in frame:\n%s", frame)
 	}
-	if !strings.Contains(frame, "please") || !strings.Contains(frame, "[stale]") {
-		t.Fatalf("queue body or state badge missing:\n%s", frame)
+	if strings.Contains(frame, "Comments") {
+		t.Fatalf("comments pane should be hidden by default:\n%s", frame)
 	}
+	p.write("Q")
+	frame = p.waitFor(func(s string) bool {
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "Comments 1") && strings.Contains(f, "please") && strings.Contains(f, "[stale]")
+	}, 3*time.Second)
 	if !strings.Contains(frame, "src/") || !strings.Contains(frame, "nested/") {
 		t.Fatalf("Explorer pane is not a nested tree:\n%s", frame)
 	}
 
 	// Focus switch must restyle the frame.
-	before := latestFrame(p.transcript())
+	before := latestPlainFrame(p.transcript())
 	p.write("\t")
 	after := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return f != "" && f != before && len(frameLines(f)) == 40
 	}, 2*time.Second)
-	if latestFrame(after) == before {
+	if latestPlainFrame(after) == before {
 		t.Fatal("focus switch did not change the rendered frame")
 	}
 
 	// Resize must re-layout to the new exact dimensions.
 	p.resize(80, 24)
 	resized := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return len(frameLines(f)) == 24 && strings.Contains(f, "Explorer")
 	}, 5*time.Second)
 	assertFrame(t, latestFrame(resized), 80, 24)
@@ -366,7 +375,7 @@ func TestPTYNoColorAndDumbTermStayAlignedAndMonochrome(t *testing.T) {
 			handoff := filepath.Join(t.TempDir(), "handoff.json")
 			p := startPTY(t, dir, 80, 24, tc.env, bin, "tui", "--scope", "workspace", "--session", "pty", "--handoff", handoff)
 			p.waitFor(func(s string) bool {
-				f := latestFrame(s)
+				f := latestPlainFrame(s)
 				return strings.Contains(f, "Explorer") && len(frameLines(f)) == 24
 			}, 5*time.Second)
 			frame := latestFrame(p.transcript())
@@ -405,14 +414,14 @@ func TestPTYSelectionLoadsWithoutEnter(t *testing.T) {
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
 	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty2", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "docs/readme.md") && strings.Contains(f, "Explorer")
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ docs/readme.md") && strings.Contains(f, "Explorer")
 	}, 5*time.Second)
 	// One selection move must load the new file without pressing enter.
 	p.write("j")
 	updated := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "src/main.go") && strings.Contains(f, "diff  src/main.go") && len(frameLines(f)) == 30
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ src/main.go") && len(frameLines(f)) == 30
 	}, 3*time.Second)
 	assertFrame(t, latestFrame(updated), 100, 30)
 	p.write("q")
@@ -425,22 +434,22 @@ func TestPTYArrowAndModifiedCSIAdvanceExactlyOneFile(t *testing.T) {
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
 	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty3", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 30
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 30
 	}, 5*time.Second)
 
 	p.write("\x1b[B")
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  src/main.go") && len(frameLines(f)) == 30
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ src/main.go") && len(frameLines(f)) == 30
 	}, 3*time.Second)
 
 	// A modified CSI (ESC [ 1 ; 5 B) is ctrl+down: it moves exactly one hunk,
 	// stays in the same file, and never leaks "1;5B" as printable input.
 	p.write("\x1b[1;5B")
 	got := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  src/main.go") && strings.Contains(f, "hunk 2/") && len(frameLines(f)) == 30
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ src/main.go") && strings.Contains(f, "hunk 2/") && len(frameLines(f)) == 30
 	}, 3*time.Second)
 	if strings.Contains(latestFrame(got), "1;5B") {
 		t.Fatal("modified CSI leaked parameter bytes")
@@ -479,13 +488,13 @@ func TestPTYInlineMarkerOnCommentedLine(t *testing.T) {
 
 	p := startPTY(t, dir, 140, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty4", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 34
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 34
 	}, 5*time.Second)
 	p.write("j")
 	frame := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  src/main.go") && strings.Contains(f, "inline-marker") && len(frameLines(f)) == 34
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ src/main.go") && strings.Contains(f, "inline-marker") && len(frameLines(f)) == 34
 	}, 3*time.Second)
 	var commented string
 	for _, line := range frameLines(latestFrame(frame)) {
@@ -528,12 +537,12 @@ func TestPTYHunkNavigationMovesBetweenHunks(t *testing.T) {
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
 	p := startPTY(t, dir, 100, 20, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty5", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return strings.Contains(f, "line-02-modified") && len(frameLines(f)) == 20
 	}, 5*time.Second)
 	p.write("J")
 	frame := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return strings.Contains(f, "line-38-modified") && len(frameLines(f)) == 20
 	}, 3*time.Second)
 	if !strings.Contains(latestFrame(frame), "@@ ") {
@@ -541,7 +550,7 @@ func TestPTYHunkNavigationMovesBetweenHunks(t *testing.T) {
 	}
 	p.write("K")
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return strings.Contains(f, "line-02-modified") && len(frameLines(f)) == 20
 	}, 3*time.Second)
 	p.write("q")
@@ -554,19 +563,20 @@ func TestPTYFileCommentBadgeInQueue(t *testing.T) {
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
 	p := startPTY(t, dir, 140, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty6", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 34
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 34
 	}, 5*time.Second)
 	p.write("C")
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return strings.Contains(f, "comment  docs/readme.md") && len(frameLines(f)) == 34
 	}, 3*time.Second)
 	p.write("fn")
 	p.write("\r")
+	p.write("Q")
 	frame := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "queue (1)") && len(frameLines(f)) == 34
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "Comments 1") && len(frameLines(f)) == 34
 	}, 3*time.Second)
 	if !strings.Contains(latestFrame(frame), "[pending]") || !strings.Contains(latestFrame(frame), "[file]") || !strings.Contains(latestFrame(frame), "fn") {
 		t.Fatalf("file comment badge/body missing from queue:\n%s", latestFrame(frame))
@@ -590,7 +600,7 @@ func TestPTYNoArgsOpensTurnScopeAndFallsBackToWorkspace(t *testing.T) {
 		}
 		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyturn", "REVIEW_SESSION="}, bin)
 		p.waitFor(func(s string) bool {
-			f := latestFrame(s)
+			f := latestPlainFrame(s)
 			return strings.Contains(f, "TURN") && strings.Contains(f, "ptyturn") && len(frameLines(f)) == 30
 		}, 5*time.Second)
 		p.write("q")
@@ -600,7 +610,7 @@ func TestPTYNoArgsOpensTurnScopeAndFallsBackToWorkspace(t *testing.T) {
 		dir := ptyRepo(t)
 		p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color", "PI_SESSION_ID=ptyfresh", "REVIEW_SESSION="}, bin)
 		p.waitFor(func(s string) bool {
-			f := latestFrame(s)
+			f := latestPlainFrame(s)
 			return strings.Contains(f, "WORKSPACE") && len(frameLines(f)) == 30
 		}, 5*time.Second)
 		p.write("q")
@@ -620,7 +630,7 @@ func TestPTYSendWithoutHandoffPrintsBundleToStdout(t *testing.T) {
 
 	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "turn", "--session", "pty8")
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return strings.Contains(f, "TURN") && len(frameLines(f)) == 30
 	}, 5*time.Second)
 	p.write("s")
@@ -650,7 +660,7 @@ func TestPTYSendWithoutHandoffPrintsBundleToStdout(t *testing.T) {
 	// Cancelling prints nothing.
 	p2 := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "turn", "--session", "pty8")
 	p2.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return strings.Contains(f, "TURN") && len(frameLines(f)) == 30
 	}, 5*time.Second)
 	p2.write("q")
@@ -674,12 +684,12 @@ func TestPTYEditorHandoffRestoresTerminalAndCursor(t *testing.T) {
 	env := []string{"TERM=xterm-256color", "EDITOR=" + script, "EDITOR_LOG=" + logPath}
 	p := startPTY(t, dir, 100, 30, env, bin, "tui", "--scope", "workspace", "--session", "pty9", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 30
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 30
 	}, 5*time.Second)
 	p.write("G")
 	before := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		if len(frameLines(f)) != 30 {
 			return false
 		}
@@ -730,9 +740,9 @@ func TestPTYDiffPresentationShowsHunksAndFileHeader(t *testing.T) {
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
 	p := startPTY(t, dir, 120, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "pty10", "--handoff", handoff)
 	frame := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		plain := stripANSIForLog(f)
-		return strings.Contains(plain, "diff  docs/readme.md") && strings.Contains(plain, "hunk 1/") && len(frameLines(f)) == 34
+		return strings.Contains(plain, "╭─ docs/readme.md") && strings.Contains(plain, "hunk 1/") && len(frameLines(f)) == 34
 	}, 5*time.Second)
 	plain := stripANSIForLog(latestFrame(frame))
 	for _, want := range []string{"+1 -1", "─"} {
@@ -770,18 +780,18 @@ func TestPTYSearchCrossesAFileBoundary(t *testing.T) {
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
 	p := startPTY(t, dir, 100, 30, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptysearch", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  alpha.txt") && len(frameLines(f)) == 30
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ alpha.txt") && len(frameLines(f)) == 30
 	}, 5*time.Second)
 	p.write("/needle\r")
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  alpha.txt") && strings.Contains(f, "match 1/2")
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ alpha.txt") && strings.Contains(f, "match 1/2")
 	}, 3*time.Second)
 	p.write("n")
 	frame := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  beta.txt") && strings.Contains(f, "match 2/2") && strings.Contains(f, "beta change")
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ beta.txt") && strings.Contains(f, "match 2/2") && strings.Contains(f, "beta change")
 	}, 3*time.Second)
 	if !strings.Contains(latestFrame(frame), "beta change") {
 		t.Fatalf("search did not select beta content:\n%s", latestFrame(frame))
@@ -798,8 +808,8 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 		handoff := filepath.Join(t.TempDir(), "handoff.json")
 		p := startPTY(t, dir, 200, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptysplit", "--handoff", handoff)
 		p.waitFor(func(s string) bool {
-			f := latestFrame(s)
-			return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 40
+			f := latestPlainFrame(s)
+			return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 40
 		}, 5*time.Second)
 		p.write("v")
 		frame := p.waitFor(func(s string) bool {
@@ -824,8 +834,8 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 		handoff := filepath.Join(t.TempDir(), "handoff.json")
 		p := startPTY(t, dir, 100, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--session", "ptyauto", "--handoff", handoff)
 		p.waitFor(func(s string) bool {
-			f := latestFrame(s)
-			return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 40
+			f := latestPlainFrame(s)
+			return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 40
 		}, 5*time.Second)
 		p.write("vv")
 		frame := p.waitFor(func(s string) bool {
@@ -848,18 +858,18 @@ func TestPTYWatchReloadsWorkspaceAfterTheWorktreeSettles(t *testing.T) {
 	handoff := filepath.Join(t.TempDir(), "handoff.json")
 	p := startPTY(t, dir, 120, 34, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workspace", "--watch", "--session", "ptywatch", "--handoff", handoff)
 	p.waitFor(func(s string) bool {
-		f := latestFrame(s)
-		return strings.Contains(f, "diff  docs/readme.md") && len(frameLines(f)) == 34
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 34
 	}, 8*time.Second)
 	if err := os.WriteFile(filepath.Join(dir, "docs", "readme.md"), []byte("# demo\n\nnew text\nWATCH-ME\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	frame := p.waitFor(func(s string) bool {
-		f := latestFrame(s)
+		f := latestPlainFrame(s)
 		return strings.Contains(f, "watch: workspace reloaded") && len(frameLines(f)) == 34
 	}, 10*time.Second)
 	plain := stripANSIForLog(latestFrame(frame))
-	if !strings.Contains(plain, "WATCH-ME") || !strings.Contains(plain, "diff  docs/readme.md") {
+	if !strings.Contains(plain, "WATCH-ME") || !strings.Contains(plain, "╭─ docs/readme.md") {
 		t.Fatalf("watch reload missing the new worktree content:\n%s", plain)
 	}
 	assertFrame(t, latestFrame(frame), 120, 34)

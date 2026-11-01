@@ -34,3 +34,18 @@ Required:
   dim. Globals (`s send`, `q quit`) remain the last entries.
 - Tests cover inter-hunk context, footer alignment, the seven-per-row cap and
   the key/description colours.
+
+## T30 — Review follow-up: chrome, labels and navigation speed
+
+Required:
+- Pane footers live in the bottom border itself, not in a content row.
+- The content border drops the `diff` word and reads `<path> <glyph> +N -N`.
+  The separator rule uses the dim rule colour, not the light border colour.
+- The files pane keybind title reads `Keys · Explorer`.
+- `e`, `E` and `Q` are separate keybind entries with their own descriptions:
+  Explorer, Content and Comments.
+- The comments pane is `Comments`, includes sent comments in its count, embeds
+  its title in the border, and starts hidden. `Q` toggles it.
+- Cursor movement no longer re-tokenises the whole file: syntax highlighting is
+  memoised per lexer and line. Benchmark: 500-line expanded diff navigation fell
+  from ~66 ms to ~3.3 ms per render on the reference machine.

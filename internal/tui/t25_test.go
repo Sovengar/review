@@ -30,7 +30,7 @@ func TestRepoRelativePathIsConsistentAcrossHeadersQueueAndTree(t *testing.T) {
 	checkFrame(t, frame, 120, 40)
 	var contentHeader, queueRow string
 	for _, line := range strings.Split(frame, "\n") {
-		if strings.Contains(line, "diff  pkg/b.go") {
+		if strings.Contains(line, "╭─") && strings.Contains(line, "pkg/b.go") {
 			contentHeader = line
 		}
 		if strings.Contains(line, "pkg/b.go:2") {

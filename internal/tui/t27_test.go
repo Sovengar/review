@@ -24,14 +24,14 @@ func TestDiffPaneBorderShowsFileStatsAndFooterShowsComments(t *testing.T) {
 	s.Color = false
 	lines := renderContentPane(s, 80, 20, theme{})
 	border := strings.Join(lines[:1], "")
-	for _, want := range []string{"diff  src/main.go", "M", "+2 -1"} {
+	for _, want := range []string{"src/main.go", "M", "+2 -1"} {
 		if !strings.Contains(border, want) {
 			t.Fatalf("content border missing %q: %q", want, border)
 		}
 	}
-	footer := lines[len(lines)-2]
+	footer := lines[len(lines)-1]
 	if !strings.Contains(footer, "Total comments 4 · this file 1") {
-		t.Fatalf("comment summary missing from footer: %q", footer)
+		t.Fatalf("comment summary missing from bottom border: %q", footer)
 	}
 	if idx := strings.Index(footer, "Total comments"); idx < 50 {
 		t.Fatalf("comment summary is not right-aligned: %q", footer)
@@ -60,5 +60,50 @@ func TestExpandedDiffShowsUnchangedLinesBetweenHunks(t *testing.T) {
 		if !strings.Contains(frame, want) {
 			t.Fatalf("expanded diff missing %q:\n%s", want, frame)
 		}
+	}
+}
+
+func TestCommentsPaneHiddenByDefault(t *testing.T) {
+	view := wire.View{Refs: wire.Refs{From: "a", To: "b"}, Files: []wire.FileDiff{{Path: "a.txt", Status: "modified"}}}
+	svc := &fakeService{view: view, files: map[string]wire.File{"a.txt": {Path: "a.txt", Lines: []wire.FileLine{{N: 1, Text: "x"}}}}}
+	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.State.HiddenQueue {
+		t.Fatal("comments pane should start hidden")
+	}
+	m.Update(KeyMsg{Key: "Q"})
+	m.State.Width, m.State.Height = 120, 30
+	if !strings.Contains(Render(m.State), "Comments") {
+		t.Fatalf("comments pane did not open:\n%s", Render(m.State))
+	}
+}
+
+func TestCommentsPaneTitleIsInBorderAndSaysComments(t *testing.T) {
+	_, m := fixture(t)
+	m.State.HiddenQueue = false
+	m.State.Width, m.State.Height = 120, 30
+	plain := stripANSIForLog(Render(m.State))
+	if !strings.Contains(plain, "╭─ Comments 1") {
+		t.Fatalf("comments pane title is not embedded in its border:\n%s", plain)
+	}
+	if strings.Contains(plain, "queue (") || strings.Contains(plain, "queue 1") {
+		t.Fatalf("legacy queue title still rendered:\n%s", plain)
+	}
+}
+
+func TestKeybindsNameExplorerContentAndCommentsSeparately(t *testing.T) {
+	_, m := fixture(t)
+	m.State.Focus = PaneContent
+	m.State.Width, m.State.Height = 200, 40
+	text := stripANSIForLog(Render(m.State))
+	for _, want := range []string{"e explorer", "E content", "Q comments"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("keybinds missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "e/E/Q") || strings.Contains(text, "panes") {
+		t.Fatalf("merged pane keybind still rendered:\n%s", text)
 	}
 }

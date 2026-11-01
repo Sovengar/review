@@ -57,7 +57,7 @@ func TestKeybindBarColoursKeysNotDescriptions(t *testing.T) {
 func footerLines(lines []string) []string {
 	start := -1
 	for i, line := range lines {
-		if strings.Contains(line, "╭─ keys") {
+		if strings.Contains(line, "╭─ Keys") {
 			start = i
 		}
 	}

@@ -92,7 +92,7 @@ func TestHunkHeaderBecomesVisibleAfterNavigation(t *testing.T) {
 
 func TestSingleChangedFileFileNavigationIsVisible(t *testing.T) {
 	svc := &fakeService{
-		view: wire.View{Refs: wire.Refs{From: "a", To: "b"}, Files: []wire.FileDiff{{Path: "only.txt", Status: "modified"}}},
+		view:  wire.View{Refs: wire.Refs{From: "a", To: "b"}, Files: []wire.FileDiff{{Path: "only.txt", Status: "modified"}}},
 		files: map[string]wire.File{"only.txt": {Path: "only.txt", Lines: []wire.FileLine{{N: 1, Text: "x"}}}},
 	}
 	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
@@ -211,7 +211,7 @@ func TestKeybindsBarUsesRoundedBorderAndWraps(t *testing.T) {
 		lines := strings.Split(frame, "\n")
 		if size.h >= 12 {
 			bar := strings.Join(footerLines(lines), "\n")
-			if !strings.Contains(bar, "╭") || !strings.Contains(bar, "╰") || !strings.Contains(bar, "keys") {
+			if !strings.Contains(bar, "╭") || !strings.Contains(bar, "╰") || !strings.Contains(bar, "Keys") {
 				t.Fatalf("%dx%d keybinds bar lacks a rounded border/title:\n%s", size.w, size.h, bar)
 			}
 		}
@@ -266,7 +266,7 @@ func TestContentBorderTitleCountsAllAndThisFile(t *testing.T) {
 	if !strings.Contains(frame, "Total comments 3 · this file 2") {
 		t.Fatalf("content border count title missing:\n%s", frame)
 	}
-	if !strings.Contains(frame, "queue (3)") {
+	if !strings.Contains(frame, "Comments 3") {
 		t.Fatalf("queue title count missing:\n%s", frame)
 	}
 	m.State.Comments = m.State.Comments[:1]
@@ -910,6 +910,7 @@ func agentNotesFixture(t *testing.T) (*fakeService, *Model) {
 		t.Fatal(err)
 	}
 	m.State.Width, m.State.Height = 140, 32
+	m.State.HiddenQueue = false
 	m.State.Focus = PaneQueue
 	return svc, m
 }
@@ -923,7 +924,7 @@ func TestAgentNotesHiddenByDefaultAndToggledWithA(t *testing.T) {
 	if !strings.Contains(frame, "user-root") || !strings.Contains(frame, "user-reply") {
 		t.Fatalf("user comments missing:\n%s", frame)
 	}
-	if !strings.Contains(frame, "queue 2 · agent 1") {
+	if !strings.Contains(frame, "Comments 2 · agent 1") {
 		t.Fatalf("queue author counts missing:\n%s", frame)
 	}
 	if !strings.Contains(frame, "a notes: hidden") {

@@ -239,21 +239,22 @@ func keybindContextEntries(s State) []keybind {
 		return []keybind{{"type", "pattern"}, {"enter", "search"}, {"esc", "cancel"}}
 	case s.Focus == PaneFiles:
 		return []keybind{
-			{"j/k", "move"}, {"enter", "open"}, {"{/}", "file"}, {"e", "hide"},
-			{"E", "content"}, {"Q", "queue"}, {"i", "info"}, {"/ n/N", "search"},
+			{"j/k", "move"}, {"enter", "open"}, {"{/}", "file"}, {"e", "explorer"},
+			{"E", "content"}, {"Q", "comments"}, {"i", "info"}, {"/ n/N", "search"},
 			{"v", "layout"}, {"tab", "focus"}, {"a", "notes"}, {"1/2/3", "scope"},
 		}
 	case s.Focus == PaneQueue:
 		return []keybind{
-			{"j/k", "move"}, {"enter", "jump"}, {"x", "delete"}, {"Q", "hide"},
-			{"e", "files"}, {"E", "content"}, {"i", "info"}, {"/ n/N", "search"},
+			{"j/k", "move"}, {"enter", "jump"}, {"x", "delete"}, {"Q", "comments"},
+			{"e", "explorer"}, {"E", "content"}, {"i", "info"}, {"/ n/N", "search"},
 			{"v", "layout"}, {"tab", "focus"}, {"a", "notes"}, {"1/2/3", "scope"},
 		}
 	default:
 		return []keybind{
 			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "cmt"}, {"C", "file"},
 			{"[/]", "note"}, {"p", "view"}, {"O", "edit"}, {"x", "del"},
-			{"{/}", "file"}, {"g/G", "ends"}, {"e/E/Q", "panes"}, {"i", "info"},
+			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"}, {"E", "content"},
+			{"Q", "comments"}, {"i", "info"},
 			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "focus"}, {"a", "notes"},
 			{"1/2/3", "scope"},
 		}
@@ -347,13 +348,13 @@ func renderKeybindRow(entries []keybind, t theme) string {
 func keybindTitle(s State) string {
 	switch {
 	case s.Editor:
-		return "keys · editor"
+		return "Keys · Editor"
 	case s.Focus == PaneFiles:
-		return "keys · files"
+		return "Keys · Explorer"
 	case s.Focus == PaneQueue:
-		return "keys · queue"
+		return "Keys · Comments"
 	default:
-		return "keys · content"
+		return "Keys · Content"
 	}
 }
 
@@ -441,9 +442,6 @@ func paneBoxTitleFooters(content []string, w, h int, focused bool, title, footer
 			rows[i] = strings.Repeat(" ", innerW)
 		}
 	}
-	if innerH > 0 && (footerLeft != "" || footerRight != "") {
-		rows[innerH-1] = paneFooter(footerLeft, footerRight, innerW)
-	}
 	st := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		Width(innerW).
@@ -466,28 +464,50 @@ func paneBoxTitleFooters(content []string, w, h int, focused bool, title, footer
 	if len(out) > 0 {
 		out[0] = paneTopBorder(w, title, focused, t)
 	}
+	if len(out) > 1 && (footerLeft != "" || footerRight != "") {
+		out[len(out)-1] = paneBottomBorder(w, footerLeft, footerRight, focused, t)
+	}
 	for i := range out {
 		out[i] = fit(out[i], w)
 	}
 	return out
 }
 
-func paneFooter(left, right string, width int) string {
-	if width <= 0 {
-		return ""
+// paneBottomBorder embeds footer labels in the bottom border itself, so the
+// pane content never steals a row from the scrolling body.
+func paneBottomBorder(w int, left, right string, focused bool, t theme) string {
+	if w < 4 {
+		w = 4
 	}
-	rightWidth := ansi.StringWidth(right)
-	if rightWidth >= width {
-		return fit(ansi.Truncate(right, width, "…"), width)
+	inner := w - 2
+	leftText, rightText := "", ""
+	if left != "" {
+		leftText = " " + left + " "
 	}
-	if left == "" {
-		return strings.Repeat(" ", width-rightWidth) + right
+	if right != "" {
+		rightText = " " + right + " "
 	}
-	avail := width - rightWidth - 1
-	if avail < 4 {
-		return strings.Repeat(" ", width-rightWidth) + right
+	if ansi.StringWidth(rightText) > inner-1 {
+		rightText = ansi.Truncate(rightText, maxInt(0, inner-1), "…")
 	}
-	return fit(ansi.Truncate(left, avail, "…"), avail) + " " + right
+	avail := inner - ansi.StringWidth(leftText) - ansi.StringWidth(rightText)
+	if avail < 1 {
+		leftText = ""
+		avail = inner - ansi.StringWidth(rightText)
+	}
+	if avail < 1 {
+		rightText = ""
+		avail = inner
+	}
+	color := cBorder
+	if focused {
+		color = cActive
+	}
+	return t.fg(color).Render("╰") +
+		t.fg(cDim).Render(leftText) +
+		t.fg(color).Render(strings.Repeat("─", maxInt(0, avail))) +
+		t.fg(cDim).Render(rightText) +
+		t.fg(color).Render("╯")
 }
 
 func renderFilesPane(s State, w, h int, t theme) []string {
@@ -615,7 +635,7 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	var lines []contentLine
 	if isDiff && len(diff.Hunks) > 0 && s.Presentation != "file" {
 		title = fileHeaderText(s, diff, t)
-		rule := t.fg(cBorder).Render(strings.Repeat("─", maxInt(1, w-4)))
+		rule := t.fg(cRule).Render(strings.Repeat("─", maxInt(1, w-4)))
 		lines = append([]contentLine{{text: rule}}, renderDiffLines(s, diff, t, w)...)
 	} else {
 		if isDiff {
@@ -627,7 +647,7 @@ func renderContentPane(s State, w, h int, t theme) []string {
 		title = "deleted  " + s.File.Path + t.fg(cDel).Render("  (old side)")
 		lines = append([]contentLine{{text: t.fg(cDel).Render("deleted in this change — showing the old side"), bg: "52"}}, lines...)
 	}
-	bodyH := innerH - 1
+	bodyH := innerH
 	if bodyH < 0 {
 		bodyH = 0
 	}
@@ -713,7 +733,7 @@ func fileHeaderText(s State, d wire.FileDiff, t theme) string {
 	if d.Status == "renamed" && !strings.Contains(name, " -> ") {
 		name = "a/" + name + " -> b/" + name
 	}
-	out := t.bold(cFile).Render("diff  "+name) + " " + t.fg(color).Render(glyph) +
+	out := t.bold(cFile).Render(name) + " " + t.fg(color).Render(glyph) +
 		t.fg(cAdd).Render(fmt.Sprintf(" +%d -%d", d.Additions, d.Deletions))
 	return out
 }
@@ -1162,9 +1182,9 @@ func queueTitle(s State) string {
 		}
 	}
 	if agent > 0 {
-		return fmt.Sprintf("queue %d · agent %d", user, agent)
+		return fmt.Sprintf("Comments %d · agent %d", user, agent)
 	}
-	return fmt.Sprintf("queue (%d)", user)
+	return fmt.Sprintf("Comments %d", user)
 }
 
 func renderQueuePane(s State, w, h int, t theme) []string {
@@ -1173,8 +1193,8 @@ func renderQueuePane(s State, w, h int, t theme) []string {
 		innerH = 1
 	}
 	entries := queueComments(s)
-	content := []string{t.bold(cQueue).Render(queueTitle(s))}
-	visible := innerH - 1
+	content := make([]string, 0, innerH)
+	visible := innerH
 	scroll := 0
 	if visible > 0 {
 		scroll = s.QueueCursor - visible/2
@@ -1229,7 +1249,7 @@ func renderQueuePane(s State, w, h int, t theme) []string {
 		}
 		content = append(content, line)
 	}
-	return paneBox(content, w, h, s.Focus == PaneQueue, t)
+	return paneBoxTitle(content, w, h, s.Focus == PaneQueue, queueTitle(s), t)
 }
 
 func renderEditor(s State, cols, h int, t theme) []string {
@@ -1300,6 +1320,9 @@ func matchesComment(c wire.Comment, path string, line int, side string) bool {
 }
 
 func inlineComments(s State, path string, line int, side string, t theme) string {
+	if len(s.Comments) == 0 {
+		return ""
+	}
 	var out string
 	for _, c := range orderedComments(s) {
 		if !matchesComment(c, path, line, side) {
@@ -1315,6 +1338,9 @@ func inlineComments(s State, path string, line int, side string, t theme) string
 }
 
 func hunkComments(s State, path, fingerprint string) []wire.Comment {
+	if len(s.Comments) == 0 {
+		return nil
+	}
 	var out []wire.Comment
 	for _, c := range orderedComments(s) {
 		if c.Path == path && commentScope(c) == wire.ScopeHunk && c.HunkFingerprint == fingerprint {
@@ -1325,6 +1351,9 @@ func hunkComments(s State, path, fingerprint string) []wire.Comment {
 }
 
 func fileComments(s State, path string) []wire.Comment {
+	if len(s.Comments) == 0 {
+		return nil
+	}
 	var out []wire.Comment
 	for _, c := range orderedComments(s) {
 		if c.Path == path && commentScope(c) == wire.ScopeFile {

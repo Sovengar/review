@@ -114,7 +114,7 @@ func TestNoFilesAndErrorBranches(t *testing.T) {
 	if _, err := NewModel(es, "s", "turn", "h", wire.DeliverySend); err == nil {
 		t.Fatal("NewModel should surface OpenScope errors")
 	}
-	if err := Run(es, "s", "turn", "h", wire.DeliverySend, nil); err == nil {
+	if err := Run(es, "s", review.ScopeOf("turn"), "h", wire.DeliverySend, nil); err == nil {
 		t.Fatal("Run should surface NewModel errors")
 	}
 	es.scopeErr = nil
@@ -155,7 +155,7 @@ func TestLineModeAndRunFallback(t *testing.T) {
 	os.Stdin, os.Stdout, os.Stderr = in, stdout, stderr
 	svc, _ := fixture(t)
 	called := false
-	err := Run(svc, "s", "turn", "h", wire.DeliverySend, func(action string) error {
+	err := Run(svc, "s", review.ScopeOf("turn"), "h", wire.DeliverySend, func(action string) error {
 		called = true
 		return nil
 	})

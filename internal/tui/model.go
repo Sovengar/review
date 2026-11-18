@@ -60,6 +60,20 @@ type State struct {
 	SearchQuery   string
 	SearchInput   string
 	SearchIndex   int
+
+	// PickerOpen shows the repository commit picker as a modal overlay.
+	PickerOpen    bool
+	PickerCommits []wire.Commit
+	PickerCursor  int
+	// PickerStart is the index of the marked oldest range endpoint, or -1
+	// when no endpoint is marked (enter then reviews a single commit).
+	PickerStart int
+
+	// ScopeRev, ScopeFrom and ScopeTo are the selected commit endpoints shown
+	// in the title. They are empty for turn, session and workingtree.
+	ScopeRev  string
+	ScopeFrom string
+	ScopeTo   string
 }
 
 type KeyMsg struct{ Key string }
@@ -72,6 +86,21 @@ type Service interface {
 	DeleteComment(id string) error
 	MarkSent(ids []string) error
 }
+
+// ScopeOpener is the optional capability to open a parameterised scope. A
+// Service that only implements OpenScope keeps working for the three plain
+// kinds.
+type ScopeOpener interface {
+	OpenScopeSpec(review.Scope) (wire.View, error)
+}
+
+// CommitLister is the optional capability behind the commit picker.
+type CommitLister interface {
+	ListCommits(limit int) ([]wire.Commit, error)
+}
+
+// pickerLimit bounds the commit picker so one screen stays cheap to load.
+const pickerLimit = 200
 
 type Model struct {
 	State       State
@@ -86,10 +115,16 @@ type Model struct {
 	commentNav       bool
 	searchSaved      searchCursor
 	presentations    map[string]string
+	scope            review.Scope
 }
 
 func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model, error) {
-	view, err := svc.OpenScope(scope)
+	return NewModelScope(svc, session, review.ScopeOf(scope), handoffPath, delivery)
+}
+
+// NewModelScope opens a parameterised scope (commit or commits included).
+func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, delivery string) (*Model, error) {
+	view, err := openScope(svc, sp)
 	if err != nil {
 		return nil, err
 	}
@@ -104,20 +139,34 @@ func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model
 		Delivery:      delivery,
 		cache:         make(map[string]wire.File),
 		presentations: make(map[string]string),
+		scope:         sp,
 		State: State{
-			Scope:       scope,
+			Scope:       sp.Kind,
 			Session:     session,
 			View:        view,
 			Tree:        tree,
 			Comments:    view.Comments,
 			Focus:       PaneFiles,
 			HiddenQueue: true,
+			PickerStart: -1,
+			ScopeRev:    sp.Rev,
+			ScopeFrom:   sp.From,
+			ScopeTo:     sp.To,
 		},
 	}
 	if len(view.Files) > 0 {
 		_ = m.openPath(view.Files[0].Path)
 	}
 	return m, nil
+}
+
+// openScope opens sp through the optional parameterised capability, falling
+// back to a plain kind for services and fakes that predate commit scopes.
+func openScope(svc Service, sp review.Scope) (wire.View, error) {
+	if opener, ok := svc.(ScopeOpener); ok {
+		return opener.OpenScopeSpec(sp)
+	}
+	return svc.OpenScope(sp.Kind)
 }
 
 // Update applies one key. It returns true when the cockpit should exit.
@@ -148,6 +197,10 @@ func (m *Model) Update(msg KeyMsg) bool {
 		}
 		return false
 	}
+	if m.State.PickerOpen {
+		m.updatePicker(k)
+		return false
+	}
 	if m.State.SearchEditing {
 		m.updateSearchInput(k)
 		return false
@@ -175,6 +228,8 @@ func (m *Model) Update(msg KeyMsg) bool {
 		return true
 	case "tab":
 		m.cycleScope()
+	case "t":
+		m.openPicker()
 	case "e":
 		m.toggleExplorer()
 	case "Q":
@@ -303,8 +358,8 @@ func (m *Model) togglePresentation() {
 	m.State.Message = "presentation: " + next
 }
 
-func (m *Model) switchScope(scope string) {
-	view, err := m.Service.OpenScope(scope)
+func (m *Model) switchScope(sp review.Scope) {
+	view, err := openScope(m.Service, sp)
 	if err != nil {
 		m.State.Message = err.Error()
 		return
@@ -315,7 +370,14 @@ func (m *Model) switchScope(scope string) {
 		m.State.Message = err.Error()
 		return
 	}
-	m.State.Scope = scope
+	m.scope = sp
+	m.State.Scope = sp.Kind
+	m.State.ScopeRev = sp.Rev
+	m.State.ScopeFrom = sp.From
+	m.State.ScopeTo = sp.To
+	m.State.PickerOpen = false
+	m.State.PickerCommits = nil
+	m.State.PickerStart = -1
 	m.State.View = view
 	m.State.Tree = tree
 	m.State.Comments = view.Comments
@@ -345,7 +407,7 @@ func (m *Model) switchScope(scope string) {
 }
 
 func (m *Model) cycleScope() {
-	order := []string{"turn", "session", "workingtree"}
+	order := []string{review.ScopeTurn, review.ScopeSession, review.ScopeWorkingTree}
 	next := 0
 	for i, scope := range order {
 		if m.State.Scope == scope {
@@ -353,7 +415,90 @@ func (m *Model) cycleScope() {
 			break
 		}
 	}
-	m.switchScope(order[next])
+	m.switchScope(review.ScopeOf(order[next]))
+}
+
+// openPicker loads the repository history into the modal picker. It is a
+// no-op with a footer message when the service cannot list commits.
+func (m *Model) openPicker() {
+	lister, ok := m.Service.(CommitLister)
+	if !ok {
+		m.State.Message = "commit picker unavailable"
+		return
+	}
+	commits, err := lister.ListCommits(pickerLimit)
+	if err != nil {
+		m.State.Message = err.Error()
+		return
+	}
+	if len(commits) == 0 {
+		m.State.Message = "no commits in this repository"
+		return
+	}
+	m.State.PickerOpen = true
+	m.State.PickerCommits = commits
+	m.State.PickerCursor = 0
+	m.State.PickerStart = -1
+	m.State.Message = ""
+}
+
+// updatePicker handles the modal picker keys. Every key is consumed so the
+// underlying panes never move while the overlay is open.
+func (m *Model) updatePicker(k string) {
+	n := len(m.State.PickerCommits)
+	switch k {
+	case "esc", "q", "ctrl-c":
+		m.State.PickerOpen = false
+		m.State.PickerCommits = nil
+		m.State.PickerStart = -1
+		m.State.Message = ""
+	case "j", "down":
+		m.State.PickerCursor = clamp(m.State.PickerCursor+1, 0, maxInt(0, n-1))
+	case "k", "up":
+		m.State.PickerCursor = clamp(m.State.PickerCursor-1, 0, maxInt(0, n-1))
+	case "home", "g":
+		m.State.PickerCursor = 0
+	case "end", "G":
+		m.State.PickerCursor = maxInt(0, n-1)
+	case " ":
+		if m.State.PickerStart == m.State.PickerCursor {
+			m.State.PickerStart = -1
+			m.State.Message = ""
+			return
+		}
+		if m.State.PickerStart < 0 {
+			m.State.PickerStart = m.State.PickerCursor
+			m.State.Message = "range start marked; move and press enter"
+			return
+		}
+		// A second space on another commit keeps the older mark as the start.
+		m.State.Message = "range start already marked; press enter to review"
+	case "enter":
+		m.selectPickedCommit()
+	}
+}
+
+// selectPickedCommit reviews the commit under the cursor, or the inclusive
+// range between the marked endpoint and the cursor.
+func (m *Model) selectPickedCommit() {
+	commits := m.State.PickerCommits
+	if len(commits) == 0 {
+		return
+	}
+	cur := clamp(m.State.PickerCursor, 0, len(commits)-1)
+	if m.State.PickerStart < 0 {
+		commit := commits[cur]
+		m.State.PickerOpen = false
+		m.State.PickerCommits = nil
+		m.switchScope(review.Scope{Kind: review.ScopeCommit, Rev: commit.Hash})
+		return
+	}
+	start := clamp(m.State.PickerStart, 0, len(commits)-1)
+	// The list is newest first, so the higher index is the older endpoint.
+	oldest, newest := commits[maxInt(start, cur)], commits[minInt(start, cur)]
+	m.State.PickerOpen = false
+	m.State.PickerCommits = nil
+	m.switchScope(review.Scope{Kind: review.ScopeCommits, From: oldest.Hash, To: newest.Hash})
 }
 
 // openSelectedFile collapses the explorer and gives the diff pane the focus.
@@ -994,7 +1139,7 @@ func hunkEndLine(h wire.Hunk) int {
 }
 
 func (m *Model) reloadComments() {
-	view, err := m.Service.OpenScope(m.State.Scope)
+	view, err := openScope(m.Service, m.scope)
 	if err != nil {
 		m.State.Message = err.Error()
 		return

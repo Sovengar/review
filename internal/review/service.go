@@ -36,8 +36,30 @@ func (s *Service) WorktreeFingerprint() (string, error) {
 	return s.Repo.TreeFromWorktree()
 }
 
+// Scope identifies a review scope and its optional revision endpoints. It is
+// an alias of snapshot.Scope so clients never import snapshot directly.
+type Scope = snapshot.Scope
+
+// ScopeOf builds a plain kind-only scope.
+func ScopeOf(kind string) Scope { return Scope{Kind: kind} }
+
+// Public scope kinds, re-exported so clients never import snapshot.
+const (
+	ScopeTurn        = snapshot.ScopeTurn
+	ScopeSession     = snapshot.ScopeSession
+	ScopeWorkingTree = snapshot.ScopeWorkingTree
+	ScopeWorkspace   = snapshot.ScopeWorkspace
+	ScopeCommit      = snapshot.ScopeCommit
+	ScopeCommits     = snapshot.ScopeCommits
+)
+
 func (s *Service) OpenScope(scope string) (wire.View, error) {
-	refs, err := s.Snapshots.ResolveScope(scope)
+	return s.OpenScopeSpec(ScopeOf(scope))
+}
+
+// OpenScopeSpec resolves a parameterised scope and projects it as one view.
+func (s *Service) OpenScopeSpec(sp Scope) (wire.View, error) {
+	refs, err := s.Snapshots.ResolveScopeSpec(sp)
 	if err != nil {
 		return wire.View{}, err
 	}
@@ -50,7 +72,7 @@ func (s *Service) OpenScope(scope string) (wire.View, error) {
 		return wire.View{}, err
 	}
 	return wire.View{
-		Scope:    scope,
+		Scope:    sp.Kind,
 		Session:  s.Session,
 		Refs:     refs,
 		Files:    files,
@@ -257,13 +279,32 @@ func (s *Service) AddComment(in CommentInput) (wire.Comment, error) {
 	return s.Store.SaveComment(c)
 }
 
-// RawDiff resolves the scope to immutable refs and returns the unified patch.
+// RawDiff resolves the scope kind to immutable refs and returns the patch.
 func (s *Service) RawDiff(scope string) (string, error) {
-	refs, err := s.Snapshots.ResolveScope(scope)
+	return s.RawDiffScope(ScopeOf(scope))
+}
+
+// RawDiffScope resolves a parameterised scope and returns its unified patch.
+func (s *Service) RawDiffScope(sp Scope) (string, error) {
+	refs, err := s.Snapshots.ResolveScopeSpec(sp)
 	if err != nil {
 		return "", err
 	}
 	return s.Repo.RawDiff(refs.From, refs.To)
+}
+
+// ListCommits returns the repository history for the commit picker, newest
+// first. It never mutates the repository.
+func (s *Service) ListCommits(limit int) ([]wire.Commit, error) {
+	infos, err := s.Repo.Commits(limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]wire.Commit, 0, len(infos))
+	for _, c := range infos {
+		out = append(out, wire.Commit{Hash: c.Hash, Short: c.Short, Time: c.Time, Subject: c.Subject})
+	}
+	return out, nil
 }
 
 func (s *Service) ListComments(ref string) ([]wire.Comment, error) {

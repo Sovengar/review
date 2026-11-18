@@ -47,6 +47,16 @@ type Refs struct {
 	To   string `json:"to"`
 }
 
+// Commit is one repository history entry shown by the cockpit commit picker.
+type Commit struct {
+	Hash    string `json:"hash"`
+	Short   string `json:"short"`
+	Time    int64  `json:"time"`
+	Subject string `json:"subject"`
+}
+
+func (Commit) RecordType() string { return "commit" }
+
 type DiffLine struct {
 	Kind    string `json:"kind"`
 	OldLine int    `json:"oldLine,omitempty"`

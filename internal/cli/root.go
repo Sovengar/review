@@ -147,6 +147,35 @@ func canonicalScope(scope string) string {
 	}
 }
 
+// scopeFromFlags validates the revision flags for one scope kind and builds
+// the parameterised scope the service resolves.
+func scopeFromFlags(kind, rev, from, to string) (review.Scope, error) {
+	sp := review.Scope{Kind: canonicalScope(kind), Rev: rev, From: from, To: to}
+	switch sp.Kind {
+	case snapshot.ScopeCommit:
+		if strings.TrimSpace(rev) == "" {
+			return sp, usage("commit scope needs --rev REV")
+		}
+		if from != "" || to != "" {
+			return sp, usage("--from and --to only apply to the commits scope")
+		}
+	case snapshot.ScopeCommits:
+		if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
+			return sp, usage("commits scope needs --from REV and --to REV")
+		}
+		if rev != "" {
+			return sp, usage("--rev only applies to the commit scope")
+		}
+	case snapshot.ScopeTurn, snapshot.ScopeSession, snapshot.ScopeWorkingTree:
+		if rev != "" || from != "" || to != "" {
+			return sp, usage("--rev/--from/--to only apply to the commit and commits scopes")
+		}
+	default:
+		return sp, usage("unknown scope %q (want turn, session, workingtree, commit or commits)", kind)
+	}
+	return sp, nil
+}
+
 func reorderArgs(args []string, valueFlags map[string]bool) []string {
 	var flags, positional []string
 	for i := 0; i < len(args); i++ {
@@ -221,18 +250,28 @@ func sanitizeSession(s string) string {
 func runScope(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("scope", stderr)
 	session := addSessionFlag(fs, "default")
-	if err := fs.Parse(reorderArgs(args, map[string]bool{"--session": true, "-session": true})); err != nil {
+	rev := fs.String("rev", "", "commit revision for the commit scope")
+	from := fs.String("from", "", "oldest revision for the commits scope")
+	to := fs.String("to", "", "newest revision for the commits scope")
+	if err := fs.Parse(reorderArgs(args, map[string]bool{
+		"--session": true, "-session": true, "--rev": true, "-rev": true,
+		"--from": true, "-from": true, "--to": true, "-to": true,
+	})); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
 	if fs.NArg() != 1 {
-		return report(stdout, stderr, nil, usage("scope needs exactly one of turn|session|workingtree"))
+		return report(stdout, stderr, nil, usage("scope needs exactly one of turn|session|workingtree|commit|commits"))
+	}
+	sp, err := scopeFromFlags(fs.Arg(0), *rev, *from, *to)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
 	}
 	svc, err := newService(*session)
 	if err != nil {
 		return report(stdout, stderr, nil, err)
 	}
-	view, err := svc.OpenScope(canonicalScope(fs.Arg(0)))
+	view, err := svc.OpenScopeSpec(sp)
 	return report(stdout, stderr, view, err)
 }
 
@@ -301,17 +340,23 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := newFlagSet("bundle build", stderr)
 	session := addSessionFlag(fs, "default")
-	scope := fs.String("scope", "turn", "turn, session or workingtree (workspace alias)")
+	scope := fs.String("scope", "turn", "turn, session, workingtree (workspace alias), commit or commits")
+	rev := fs.String("rev", "", "commit revision for the commit scope")
+	from := fs.String("from", "", "oldest revision for the commits scope")
+	to := fs.String("to", "", "newest revision for the commits scope")
 	if err := fs.Parse(args[1:]); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
-	*scope = canonicalScope(*scope)
+	sp, err := scopeFromFlags(*scope, *rev, *from, *to)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
 	svc, err := newService(*session)
 	if err != nil {
 		return report(stdout, stderr, nil, err)
 	}
-	b, err := svc.BuildBundle(*scope)
+	b, err := svc.BuildBundleScope(sp)
 	return report(stdout, stderr, b, err)
 }
 
@@ -322,18 +367,28 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 func runDiff(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("diff", stderr)
 	session := addSessionFlag(fs, "")
-	scope := fs.String("scope", "turn", "turn, session or workingtree (workspace alias)")
-	if err := fs.Parse(reorderArgs(args, map[string]bool{"--session": true, "-session": true, "--scope": true, "-scope": true})); err != nil {
+	scope := fs.String("scope", "turn", "turn, session, workingtree (workspace alias), commit or commits")
+	rev := fs.String("rev", "", "commit revision for the commit scope")
+	from := fs.String("from", "", "oldest revision for the commits scope")
+	to := fs.String("to", "", "newest revision for the commits scope")
+	if err := fs.Parse(reorderArgs(args, map[string]bool{
+		"--session": true, "-session": true, "--scope": true, "-scope": true,
+		"--rev": true, "-rev": true, "--from": true, "-from": true, "--to": true, "-to": true,
+	})); err != nil {
 		fmt.Fprintln(stderr, "review:", err)
 		return 2
 	}
-	*scope = canonicalScope(*scope)
+	sp, err := scopeFromFlags(*scope, *rev, *from, *to)
+	if err != nil {
+		fmt.Fprintln(stderr, "review:", err)
+		return 2
+	}
 	svc, err := newService(*session)
 	if err != nil {
 		fmt.Fprintln(stderr, "review:", err)
 		return 1
 	}
-	patch, err := svc.RawDiff(*scope)
+	patch, err := svc.RawDiffScope(sp)
 	if err != nil {
 		fmt.Fprintln(stderr, "review:", err)
 		return 1
@@ -354,7 +409,10 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	explicitSession := hasFlag(args, "--session", "-session")
 	fs := newFlagSet("tui", stderr)
 	session := fs.String("session", "", "review session id (default when omitted)")
-	scope := fs.String("scope", snapshot.ScopeWorkingTree, "turn, session or workingtree (workspace alias)")
+	scope := fs.String("scope", snapshot.ScopeWorkingTree, "turn, session, workingtree (workspace alias), commit or commits")
+	rev := fs.String("rev", "", "commit revision for the commit scope")
+	from := fs.String("from", "", "oldest revision for the commits scope")
+	to := fs.String("to", "", "newest revision for the commits scope")
 	handoff := fs.String("handoff", "", "handoff file path (optional outside Pi)")
 	headless := fs.Bool("headless", false, "run without a terminal")
 	action := fs.String("action", "none", "headless action: send, cancel or none")
@@ -371,13 +429,17 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	if !explicitSession {
 		*session = "default"
 	}
-	*scope = canonicalScope(*scope)
+	sp, err := scopeFromFlags(*scope, *rev, *from, *to)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
 	if *watch {
-		if explicitScope && *scope != snapshot.ScopeWorkingTree {
+		if explicitScope && sp.Kind != snapshot.ScopeWorkingTree {
 			return report(stdout, stderr, nil, usage("--watch only supports workingtree scope"))
 		}
-		*scope = snapshot.ScopeWorkingTree
+		sp = review.ScopeOf(snapshot.ScopeWorkingTree)
 	}
+	*scope = sp.Kind
 	svc, err := newService(*session)
 	if err != nil {
 		return report(stdout, stderr, nil, err)
@@ -396,10 +458,10 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	}
 	if !*headless {
 		finished := ""
-		err := tui.RunWithEditorWatch(svc, svc.Session, *scope, *handoff, *delivery, func(a string) error {
+		err := tui.RunWithEditorWatch(svc, svc.Session, sp, *handoff, *delivery, func(a string) error {
 			finished = a
 			if *handoff != "" {
-				_, err := finishHandoff(svc, *scope, *handoff, a, *delivery)
+				_, err := finishHandoff(svc, sp, *handoff, a, *delivery)
 				return err
 			}
 			return nil
@@ -410,7 +472,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 			return report(stdout, stderr, nil, err)
 		}
 		if *handoff == "" && finished == wire.ActionSend {
-			b, err := svc.BuildBundle(*scope)
+			b, err := svc.BuildBundleScope(sp)
 			if err != nil {
 				return report(stdout, stderr, nil, err)
 			}
@@ -428,7 +490,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	if *handoff == "" {
 		return report(stdout, stderr, nil, usage("headless tui needs --handoff FILE"))
 	}
-	h, err := finishHandoff(svc, *scope, *handoff, *action, *delivery)
+	h, err := finishHandoff(svc, sp, *handoff, *action, *delivery)
 	return report(stdout, stderr, h, err)
 }
 
@@ -450,8 +512,8 @@ func openEditor(dir, path string, line int) error {
 	return cmd.Run()
 }
 
-func finishHandoff(svc *review.Service, scope, path, action, delivery string) (wire.Handoff, error) {
-	b, err := svc.BuildBundle(scope)
+func finishHandoff(svc *review.Service, sp review.Scope, path, action, delivery string) (wire.Handoff, error) {
+	b, err := svc.BuildBundleScope(sp)
 	if err != nil && action == wire.ActionSend {
 		return wire.Handoff{}, err
 	}
@@ -663,6 +725,7 @@ func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
 
 func tuiHelpText() string {
 	return `review [--scope turn|session|workingtree] [--session S] [--handoff FILE]
+review [--scope commit --rev REV | --scope commits --from REV --to REV] [...]
 
 Open the review cockpit. With no arguments it opens workingtree scope with the
 local session id "default"; it never derives a session from the environment.
@@ -670,11 +733,18 @@ local session id "default"; it never derives a session from the environment.
 prints the bundle markdown to stdout.
 
 Options:
-  --scope     turn | session | workingtree (workspace alias; default workingtree)
+  --scope     turn | session | workingtree (workspace alias) | commit | commits
+              (default workingtree)
+  --rev       commit revision for the commit scope
+  --from      oldest revision for the commits scope (inclusive)
+  --to        newest revision for the commits scope (inclusive)
   --session   review session id (default when omitted)
   --handoff   write the handoff JSON atomically instead of printing markdown
   --delivery  send | steer | followUp (default send)
   --watch     reload workingtree scope when the worktree changes (debounced)
+
+The cockpit commit picker (t) lists the newest commits first: enter reviews one
+commit, space marks a range endpoint and enter reviews the inclusive range.
 `
 }
 
@@ -685,15 +755,27 @@ Usage:
   review version
   review snapshot   [--session S] [--kind turn|workingtree]  (workspace alias)
   review scope      <turn|session|workingtree> [--session S]
+  review scope      commit --rev REV [--session S]
+  review scope      commits --from REV --to REV [--session S]
   review tree       --at REF
   review file       PATH --at REF [--side new|old]
   review comment    add|list|update|delete ...
   review bundle     build --session S [--scope turn|session|workingtree]
-  review diff       [--scope turn|session|workingtree] [--session S]   (raw patch)
+                    [--rev REV | --from REV --to REV]
+  review diff       [--scope turn|session|workingtree|commit|commits]  (raw patch)
+                    [--session S] [--rev REV | --from REV --to REV]
   review clean      [--session S]
   review rpc        --stdio
   review            [--scope turn|session|workingtree] [--session S] [--handoff FILE]
   review tui        same flags as review; --help shows the short form
+
+Scopes:
+  turn        previous turn snapshot -> current turn snapshot
+  session     first turn snapshot -> current turn snapshot
+  workingtree HEAD -> a workingtree snapshot captured when the scope opens
+  commit      first parent of REV -> REV (root commits diff against the empty tree)
+  commits     first parent of --from -> --to; inclusive, first-parent semantics
+              (the range must be contiguous: --from must be an ancestor of --to)
 
 Every non-interactive command writes one JSON document to stdout, except
 review diff, which writes only the raw unified patch (pipe it to a pager).
@@ -702,6 +784,7 @@ The cockpit is the only interactive surface; its handoff file is the Pi contract
 
 Cockpit keys:
   tab            cycle scope turn -> session -> workingtree -> turn
+  t              open the commit picker (enter one commit, space+enter a range)
   j/k            move down/up (files, content or queue)
   J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
   {/}            previous/next changed file

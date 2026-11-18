@@ -6,7 +6,12 @@ import (
 )
 
 func (s *Service) BuildBundle(scope string) (wire.Bundle, error) {
-	view, err := s.OpenScope(scope)
+	return s.BuildBundleScope(ScopeOf(scope))
+}
+
+// BuildBundleScope builds the bundle for a parameterised scope.
+func (s *Service) BuildBundleScope(sp Scope) (wire.Bundle, error) {
+	view, err := s.OpenScopeSpec(sp)
 	if err != nil {
 		return wire.Bundle{}, err
 	}
@@ -16,7 +21,7 @@ func (s *Service) BuildBundle(scope string) (wire.Bundle, error) {
 			comments = append(comments, c)
 		}
 	}
-	return bundle.Build(scope, view.Refs, comments), nil
+	return bundle.Build(sp.Kind, view.Refs, comments), nil
 }
 
 func (s *Service) MarkSent(ids []string) error {

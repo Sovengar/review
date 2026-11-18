@@ -28,7 +28,21 @@ const (
 	ScopeSession     = "session"
 	ScopeWorkingTree = "workingtree"
 	ScopeWorkspace   = "workspace" // alias; snapshots keep the workspace kind
+	ScopeCommit      = "commit"
+	ScopeCommits     = "commits"
 )
+
+// Scope identifies a review scope and the revision endpoints commit and
+// commits scopes need. Turn, session and workingtree ignore Rev/From/To.
+type Scope struct {
+	Kind string
+	Rev  string // commit scope: the single commit to review
+	From string // commits scope: oldest endpoint (inclusive)
+	To   string // commits scope: newest endpoint (inclusive)
+}
+
+// String returns the scope kind, which is also the public wire value.
+func (s Scope) String() string { return s.Kind }
 
 type Manager struct {
 	Repo    *gitx.Repo
@@ -257,9 +271,22 @@ func MostRecentSession(repo *gitx.Repo, sessions []string) string {
 	return best
 }
 
-// ResolveScope maps a scope to two immutable refs.
+// ResolveScope maps a scope kind to two immutable refs.
 func (m *Manager) ResolveScope(scope string) (wire.Refs, error) {
-	switch scope {
+	return m.ResolveScopeSpec(Scope{Kind: scope})
+}
+
+// ResolveScopeSpec maps a scope to two immutable refs. Commit and commits
+// scopes read existing git objects only: no checkout, no reset, no temporary
+// worktree, and no mutation of the index, HEAD, worktree or user refs.
+func (m *Manager) ResolveScopeSpec(sp Scope) (wire.Refs, error) {
+	switch sp.Kind {
+	case ScopeCommit:
+		return m.resolveCommit(sp.Rev)
+	case ScopeCommits:
+		return m.resolveCommits(sp.From, sp.To)
+	}
+	switch sp.Kind {
 	case ScopeTurn:
 		turns, err := m.turnRefs()
 		if err != nil {
@@ -300,6 +327,53 @@ func (m *Manager) ResolveScope(scope string) (wire.Refs, error) {
 		}
 		return wire.Refs{From: from, To: snap.Ref}, nil
 	default:
-		return wire.Refs{}, fmt.Errorf("unknown scope %q", scope)
+		return wire.Refs{}, fmt.Errorf("unknown scope %q", sp.Kind)
 	}
+}
+
+// resolveCommit diffs one commit against its first parent. A root commit
+// diffs against the empty tree, so its diff is exactly what it introduced.
+func (m *Manager) resolveCommit(rev string) (wire.Refs, error) {
+	if strings.TrimSpace(rev) == "" {
+		return wire.Refs{}, errors.New("commit scope needs a revision (--rev)")
+	}
+	commit, err := m.Repo.ResolveCommit(rev)
+	if err != nil {
+		return wire.Refs{}, fmt.Errorf("unknown revision %q", rev)
+	}
+	return wire.Refs{From: m.firstParentOrEmpty(commit), To: commit}, nil
+}
+
+// resolveCommits diffs the newest endpoint against the first parent of the
+// oldest endpoint, so every selected commit is included exactly once. The
+// range is inclusive and merge commits compare against their first parent.
+func (m *Manager) resolveCommits(from, to string) (wire.Refs, error) {
+	if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
+		return wire.Refs{}, errors.New("commits scope needs --from and --to")
+	}
+	oldest, err := m.Repo.ResolveCommit(from)
+	if err != nil {
+		return wire.Refs{}, fmt.Errorf("unknown revision %q", from)
+	}
+	newest, err := m.Repo.ResolveCommit(to)
+	if err != nil {
+		return wire.Refs{}, fmt.Errorf("unknown revision %q", to)
+	}
+	ok, err := m.Repo.IsAncestor(oldest, newest)
+	if err != nil {
+		return wire.Refs{}, err
+	}
+	if !ok {
+		return wire.Refs{}, fmt.Errorf("%s is not an ancestor of %s: a commit range must be contiguous and oldest-first", from, to)
+	}
+	return wire.Refs{From: m.firstParentOrEmpty(oldest), To: newest}, nil
+}
+
+// firstParentOrEmpty returns the first parent of commit, or the empty tree
+// when commit is a root commit.
+func (m *Manager) firstParentOrEmpty(commit string) string {
+	if parent, ok, _ := m.Repo.ParentOf(commit); ok {
+		return parent
+	}
+	return gitx.EmptyTree
 }

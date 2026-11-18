@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/lipgloss"
@@ -78,6 +79,9 @@ func Render(s State) string {
 	}
 	if !s.HiddenQueue {
 		overlayComments(s, body, cols, bodyH, t)
+	}
+	if s.PickerOpen {
+		overlayPicker(s, body, cols, bodyH, t)
 	}
 
 	lines := make([]string, 0, rows)
@@ -162,6 +166,81 @@ func overlayComments(s State, body []string, cols, bodyH int, t theme) {
 	}
 }
 
+// overlayPicker places the commit picker over the body without resizing any
+// pane. The list is newest first and the marked range endpoint keeps a bullet.
+func overlayPicker(s State, body []string, cols, bodyH int, t theme) {
+	w := cols - 8
+	if w > 100 {
+		w = 100
+	}
+	if w < 40 {
+		w = 40
+	}
+	if w > cols-2 {
+		w = cols - 2
+	}
+	h := len(s.PickerCommits) + 2
+	if h > bodyH-2 {
+		h = bodyH - 2
+	}
+	if h < 3 {
+		h = 3
+	}
+	rows := h - 2
+	// Keep the cursor visible inside a short window.
+	top := 0
+	if len(s.PickerCommits) > rows && rows > 1 {
+		top = clamp(s.PickerCursor-rows/2, 0, len(s.PickerCommits)-rows)
+	}
+	lines := make([]string, 0, rows)
+	for i := top; i < len(s.PickerCommits) && len(lines) < rows; i++ {
+		c := s.PickerCommits[i]
+		marker := " "
+		if i == s.PickerCursor {
+			marker = ">"
+		} else if i == s.PickerStart {
+			marker = "*"
+		}
+		subject := c.Subject
+		if subject == "" {
+			subject = "(no subject)"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s  %s  %s", marker, pickerShort(c.Short), pickerDate(c.Time), subject))
+	}
+	box := paneBoxTitle(lines, w, h, true, "Commits", t)
+	x := maxInt(0, (cols-w)/2)
+	y := maxInt(0, (bodyH-h)/2)
+	for i, line := range box {
+		row := y + i
+		if row < 0 || row >= len(body) {
+			continue
+		}
+		left := ansi.Truncate(body[row], x, "")
+		right := ansi.TruncateLeft(body[row], x+ansi.StringWidth(line), "")
+		body[row] = fit(left+line+right, cols)
+	}
+}
+
+func pickerShort(short string) string {
+	if short == "" {
+		return "???????"
+	}
+	if len(short) > 10 {
+		short = short[:10]
+	}
+	for len(short) < 7 {
+		short += " "
+	}
+	return short
+}
+
+func pickerDate(ts int64) string {
+	if ts <= 0 {
+		return "          "
+	}
+	return time.Unix(ts, 0).UTC().Format("2006-01-02")
+}
+
 func normaliseFrame(lines []string, cols, rows int) string {
 	out := make([]string, rows)
 	for i := 0; i < rows; i++ {
@@ -175,13 +254,7 @@ func normaliseFrame(lines []string, cols, rows int) string {
 }
 
 func renderTitleBar(s State, cols int, t theme) string {
-	scope := strings.ToUpper(s.Scope)
-	if s.Scope == "workingtree" || s.Scope == "workspace" {
-		scope = "WORKING TREE"
-	}
-	if scope == "" {
-		scope = "TURN"
-	}
+	scope := scopeTitle(s)
 	// Status lives here, never in the keybinds bar: the bar is keys only.
 	title := " review  [" + scope + "]"
 	if s.Session != "" && s.Session != "default" {
@@ -205,6 +278,56 @@ func renderTitleBar(s State, cols int, t theme) string {
 	}
 	title += " "
 	return t.bold(cText).Render(fit(title, cols))
+}
+
+// scopeTitle renders the scope chip, including the short commit id or the
+// inclusive range endpoints.
+func scopeTitle(s State) string {
+	switch s.Scope {
+	case "workingtree", "workspace":
+		return "WORKING TREE"
+	case "commit":
+		id := s.ScopeRev
+		if id == "" {
+			id = s.View.Refs.To
+		}
+		return "COMMIT " + shortCommit(id)
+	case "commits":
+		from, to := s.ScopeFrom, s.ScopeTo
+		if from == "" {
+			from = s.View.Refs.From
+		}
+		if to == "" {
+			to = s.View.Refs.To
+		}
+		return "COMMITS " + shortCommit(from) + ".." + shortCommit(to)
+	case "", "turn":
+		return "TURN"
+	default:
+		return strings.ToUpper(s.Scope)
+	}
+}
+
+// shortCommit shortens a commit object id to eight characters and leaves
+// other refs to shortRef.
+func shortCommit(ref string) string {
+	if ref == "" {
+		return "-"
+	}
+	if len(ref) == 40 && isHex(ref) {
+		return ref[:8]
+	}
+	return shortRef(ref)
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func shortRef(ref string) string {
@@ -243,6 +366,11 @@ type keybind struct {
 
 func keybindContextEntries(s State) []keybind {
 	switch {
+	case s.PickerOpen:
+		return []keybind{
+			{"j/k", "move"}, {"space", "mark range"}, {"enter", "review"},
+			{"esc", "close"},
+		}
 	case s.Editor:
 		return []keybind{{"enter", "save"}, {"esc", "cancel"}, {"ctrl-j", "newline"}}
 	case s.SearchEditing:
@@ -274,10 +402,10 @@ func keybindContextEntries(s State) []keybind {
 // is in its normal key-driven mode. The editor and search input consume every
 // printable key, so sending and quitting are not actions there.
 func keybindGlobalEntries(s State) []keybind {
-	if s.Editor || s.SearchEditing {
+	if s.Editor || s.SearchEditing || s.PickerOpen {
 		return nil
 	}
-	return []keybind{{"s", "send"}, {"q", "quit"}}
+	return []keybind{{"t", "commits"}, {"s", "send"}, {"q", "quit"}}
 }
 
 func keybindEntries(s State) []keybind {
@@ -356,6 +484,8 @@ func renderKeybindRow(entries []keybind, t theme) string {
 
 func keybindTitle(s State) string {
 	switch {
+	case s.PickerOpen:
+		return "Keys · Commits"
 	case s.Editor:
 		return "Keys · Editor"
 	case s.Focus == PaneFiles:

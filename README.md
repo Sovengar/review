@@ -16,6 +16,14 @@ a valid side of a diff. Every scope resolves to one or two immutable refs:
 | `turn` | previous turn snapshot → current turn snapshot |
 | `session` | first turn snapshot → current turn snapshot |
 | `workingtree` | `HEAD` → a workingtree snapshot captured when the scope opens |
+| `commit` | first parent of the commit → the commit (`--rev`) |
+| `commits` | first parent of the oldest commit → the newest (`--from` and `--to`) |
+
+Commit scopes read existing git objects only. They never check out, reset or
+create a temporary worktree, so the index, HEAD, worktree and user refs stay
+untouched. A root commit diffs against the empty tree. A commit range is
+inclusive of both endpoints and compares only against first parents, so a merge
+commit contributes the changes its first parent did not already have.
 
 Opening `workingtree` pays one snapshot; an already-open review keeps its ref even
 if the worktree moves. `workspace` is accepted as an alias everywhere a scope is
@@ -42,14 +50,30 @@ Diagnostics go to stderr. Exit codes: `0` ok, `1` error, `2` usage.
 review version
 review snapshot   [--session S] [--kind turn|workingtree]
 review scope      <turn|session|workingtree> [--session S]
+review scope      commit --rev REV [--session S]
+review scope      commits --from REV --to REV [--session S]
 review tree       --at REF
 review file       PATH --at REF [--side new|old]
 review comment    add|list|update|delete ...
 review bundle     build --session S [--scope turn|session|workingtree]
+                  [--rev REV | --from REV --to REV]
+review diff       [--scope turn|session|workingtree|commit|commits]
+                  [--rev REV | --from REV --to REV] [--session S]
 review clean      [--session S]
 review rpc        --stdio
 review tui        --scope turn|session|workingtree --handoff FILE [--session S]
+review tui        --scope commit --rev REV --handoff FILE [--session S]
+review tui        --scope commits --from REV --to REV --handoff FILE [--session S]
 ```
+
+```sh
+review scope commit --rev HEAD~2 --session s | jq .refs
+review diff --scope commits --from HEAD~3 --to HEAD | delta
+```
+
+`view.scope` carries the kind (`commit` or `commits`) and `view.refs` carries the
+resolved `from`/`to` object ids. An unknown revision, a missing `--rev`, or a
+`--from` that is not an ancestor of `--to` fails with an actionable message.
 
 With no scope, `review` and `review tui` open `workingtree`. A standalone review
 uses the local session id `default`; Pi always passes `--session` and `--scope`
@@ -100,7 +124,14 @@ and no store mutation logic; tree, file, comment, bundle and handoff operations 
 through the `review` service.
 
 Keys: `tab` focus · `j`/`k` move · `enter` open · `c` comment · `x` delete ·
-`s` send · `q`/`esc` cancel.
+`t` commit picker · `s` send · `q`/`esc` cancel.
+
+The commit picker (`t`) lists the repository commits newest first with short
+hash, date and subject. `enter` reviews one commit. `space` marks a range
+endpoint, then `enter` reviews the inclusive range between the mark and the
+cursor. `esc` closes the picker without changing scope. The title shows the
+scope and the short commit ids. Comments anchor and reanchor against the `to`
+commit, so the usual comment, queue, send and bundle flow keeps working.
 
 Binary files and files above 1 MiB are listed with their kind and shown as a
 one-line message; they are never commentable.
@@ -134,7 +165,9 @@ It is not a repository artifact: this repo no longer ships `.pi/extensions/`.
 The user-owned installation is what Pi loads for every project.
 
 `/review` opens the last turn, `/review session` opens the whole session, and
-`/review workingtree` pins a workingtree snapshot (the older `workspace` name is
+`/review workingtree` pins a workingtree snapshot. Commit scopes are available
+through the cockpit picker (`t`); the Pi full command always passes `--scope`
+and `--session` explicitly (the older `workspace` name is
 still accepted as an alias). Optional `steer` / `followUp` select the Pi
 delivery mode. The binary is `$REVIEW_BIN`, falling back to
 `review` on `PATH`.

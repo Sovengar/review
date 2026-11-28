@@ -231,8 +231,11 @@ func TestTitleBarHasNoFilesCountOrRefNoiseByDefault(t *testing.T) {
 	m.State.Scope = "turn"
 	m.State.Session = "session-with-a-long-id"
 	frame := Render(m.State)
-	if !strings.Contains(frame, "review") || !strings.Contains(frame, "TURN") {
-		t.Fatalf("title missing review/scope:\n%s", frame)
+	if !strings.Contains(frame, "[TURN]") {
+		t.Fatalf("title missing the scope chip:\n%s", frame)
+	}
+	if strings.Contains(strings.Split(frame, "\n")[0], "review") {
+		t.Fatalf("title still carries the old review prefix:\n%s", frame)
 	}
 	if !strings.Contains(frame, "session-") || strings.Count(frame, "session-") > 1 {
 		t.Fatalf("short session id missing or not shortened:\n%s", frame)
@@ -942,12 +945,12 @@ func TestAgentNotesHiddenByDefaultAndToggledWithA(t *testing.T) {
 	if !strings.Contains(frame, "Comments 2 · agent 1") {
 		t.Fatalf("queue author counts missing:\n%s", frame)
 	}
-	if !strings.Contains(frame, "a notes: hidden") {
-		t.Fatalf("keybind bar does not reflect hidden agent notes:\n%s", frame)
+	if !strings.Contains(frame, "\uf070") {
+		t.Fatalf("title does not show the closed eye for hidden agent notes:\n%s", frame)
 	}
 	m.Update(KeyMsg{Key: "a"})
 	frame = Render(m.State)
-	if !strings.Contains(frame, "agent-note") || !strings.Contains(frame, "a notes: shown") {
+	if !strings.Contains(frame, "agent-note") || !strings.Contains(frame, "\uf06e") {
 		t.Fatalf("agent note not shown after a:\n%s", frame)
 	}
 	if !strings.Contains(frame, "◆ agent") {

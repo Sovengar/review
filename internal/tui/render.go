@@ -323,36 +323,53 @@ func normaliseFrame(lines []string, cols, rows int) string {
 	return strings.Join(out, "\n")
 }
 
+// renderTitleBar builds one segmented bar: a coloured scope chip, the scope
+// totals, the session, the layout, the notes toggle and then whatever status
+// the cockpit has to report. Segments are styled before the join, so no inner
+// reset can cancel the style of what follows.
 func renderTitleBar(s State, cols int, t theme) string {
-	scope := scopeTitle(s)
-	// Status lives here, never in the keybinds bar: the bar is keys only.
-	title := " review  [" + scope + "]"
+	sep := t.fg(cBorder).Render("  ·  ")
+	parts := []string{scopeChip(s, t)}
+	if add, del := scopeTotals(s.View.Files); add+del > 0 {
+		parts = append(parts, t.bold(cAdd).Render(fmt.Sprintf("+%d", add))+" "+t.bold(cDel).Render(fmt.Sprintf("-%d", del)))
+	}
 	if s.Session != "" && s.Session != "default" {
 		id := s.Session
 		if len([]rune(id)) > 8 {
 			id = string([]rune(id)[:8])
 		}
-		title += "  " + id
+		parts = append(parts, t.fg(cDim).Render(id))
 	}
-	title += "  · layout: " + layoutSegment(s) + " · a notes: " + notesSegment(s)
+	parts = append(parts, t.fg(cBorder).Render("layout ")+t.fg(cText).Render(layoutSegment(s)))
+	parts = append(parts, notesSegment(s, t))
 	if s.SearchEditing {
-		title += "  · /" + s.SearchInput + "▏"
+		parts = append(parts, t.fg(cQueue).Render("/"+s.SearchInput+"▏"))
 	} else if s.SearchActive {
-		title += "  · /" + s.SearchQuery
+		parts = append(parts, t.fg(cQueue).Render("/"+s.SearchQuery))
 	}
 	if s.Message != "" {
-		title += "  · ! " + s.Message
+		parts = append(parts, t.bold(cQueue).Render("! "+s.Message))
 	}
 	if s.InfoLine && (s.View.Refs.From != "" || s.View.Refs.To != "") {
-		title += "  · " + shortRef(s.View.Refs.From) + " → " + shortRef(s.View.Refs.To)
+		parts = append(parts, t.fg(cDim).Render(shortRef(s.View.Refs.From))+
+			t.fg(cBorder).Render(" → ")+t.fg(cDim).Render(shortRef(s.View.Refs.To)))
 	}
-	// Scope totals close the bar. They are the first thing truncation drops, so
-	// a narrow terminal keeps the scope, the message and the refs intact.
-	if add, del := scopeTotals(s.View.Files); add+del > 0 {
-		title += fmt.Sprintf("  · +%d -%d", add, del)
+	return fit(" "+strings.Join(parts, sep), cols)
+}
+
+// scopeChip colours the scope itself: pink for a turn, blue for a session,
+// amber for the working tree and violet for commit ranges.
+func scopeChip(s State, t theme) string {
+	color := cAgent
+	switch s.Scope {
+	case "", "turn":
+		color = cActive
+	case "session":
+		color = cHunk
+	case "workingtree", "workspace":
+		color = cQueue
 	}
-	title += " "
-	return t.bold(cText).Render(fit(title, cols))
+	return t.bold(color).Render("[" + scopeTitle(s) + "]")
 }
 
 // scopeTitle renders the scope chip, including the short commit id or the
@@ -439,11 +456,15 @@ func layoutLabel(layout string) string {
 	}
 }
 
-func notesSegment(s State) string {
-	if s.AgentNotes {
-		return "shown"
+// notesSegment is the agent-notes toggle: an open eye when agent comments are
+// shown, a struck-through eye when they are hidden. The icon carries the state
+// so the bar does not need the word "hidden".
+func notesSegment(s State, t theme) string {
+	icon, color := "", cAdd
+	if !s.AgentNotes {
+		icon, color = "", cBorder
 	}
-	return "hidden"
+	return t.fg(cBorder).Render("notes ") + t.fg(color).Render(icon)
 }
 
 type keybind struct {

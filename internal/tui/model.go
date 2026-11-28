@@ -132,6 +132,13 @@ type Model struct {
 	commentNav       bool
 	searchSaved      searchCursor
 	scope            review.Scope
+	// fallbackFrom is the turn or session kind whose empty view pushed the
+	// cockpit to the working tree. A live update returns to it as soon as it
+	// has content again.
+	fallbackFrom string
+	// liveTokens memoises the watched scope tokens, so a poll reloads only
+	// when a snapshot or a turn boundary actually moved.
+	liveTokens map[string]string
 }
 
 // Option customises a Model without growing the positional signature.
@@ -158,9 +165,11 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 		return nil, err
 	}
 	emptyScope, fellBack := "", false
+	fallbackFrom := ""
 	if len(view.Files) == 0 && (sp.Kind == review.ScopeTurn || sp.Kind == review.ScopeSession) {
 		if wt, werr := openScope(svc, review.ScopeOf(review.ScopeWorkingTree)); werr == nil && len(wt.Files) > 0 {
 			emptyScope, fellBack = sp.Kind, true
+			fallbackFrom = sp.Kind
 			sp, view = review.ScopeOf(review.ScopeWorkingTree), wt
 		}
 	}
@@ -170,11 +179,12 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 		return nil, err
 	}
 	m := &Model{
-		Service:     svc,
-		HandoffPath: handoffPath,
-		Delivery:    delivery,
-		cache:       make(map[string]wire.File),
-		scope:       sp,
+		Service:      svc,
+		HandoffPath:  handoffPath,
+		Delivery:     delivery,
+		cache:        make(map[string]wire.File),
+		scope:        sp,
+		fallbackFrom: fallbackFrom,
 		State: State{
 			Scope:       sp.Kind,
 			Session:     session,
@@ -407,6 +417,8 @@ func (m *Model) switchScope(sp review.Scope) {
 		return
 	}
 	m.scope = sp
+	m.fallbackFrom = ""
+	m.liveTokens = nil
 	m.State.Scope = sp.Kind
 	m.State.ScopeRev = sp.Rev
 	m.State.ScopeFrom = sp.From
@@ -438,6 +450,87 @@ func (m *Model) switchScope(sp review.Scope) {
 	if err := m.openPath(view.Files[0].Path); err != nil {
 		m.State.LoadError = err.Error()
 	}
+}
+
+// refreshScope re-opens the active scope against the newest refs, keeping the
+// cursor on the same file and line while they still exist. It is the live mode
+// of the side pane: a finished agent turn must appear without a keypress.
+func (m *Model) refreshScope() {
+	path := m.State.File.Path
+	line := m.State.LineCursor
+	focus := m.State.Focus
+	m.switchScope(m.scope)
+	if len(m.State.View.Files) == 0 && (m.scope.Kind == review.ScopeTurn || m.scope.Kind == review.ScopeSession) {
+		kind := m.scope.Kind
+		if wt, err := openScope(m.Service, review.ScopeOf(review.ScopeWorkingTree)); err == nil && len(wt.Files) > 0 {
+			m.switchScope(review.ScopeOf(review.ScopeWorkingTree))
+			m.fallbackFrom = kind
+			m.State.Message = kind + " scope empty · showing working tree"
+			return
+		}
+	}
+	if len(m.State.View.Files) == 0 {
+		m.State.Focus = focus
+		return
+	}
+	for i, f := range m.State.View.Files {
+		if f.Path != path {
+			continue
+		}
+		m.State.FileCursor = i
+		if err := m.openPath(path); err != nil {
+			m.State.LoadError = err.Error()
+		}
+		if n := len(m.State.File.Lines); n > 0 {
+			m.State.LineCursor = clamp(line, 0, n-1)
+		}
+		break
+	}
+	m.State.Focus = focus
+}
+
+// Follow re-reads the live scopes on one poll. It reloads the active turn or
+// session scope when its token moved and returns from the working-tree
+// fallback once the empty kind has files again. It returns true when the frame
+// changed.
+func (m *Model) Follow() bool {
+	watcher, ok := m.Service.(ScopeWatcher)
+	if !ok || m.State.Editor || m.State.SearchEditing || m.State.PickerOpen {
+		return false
+	}
+	kinds := []string{review.ScopeTurn, review.ScopeSession}
+	tokens := make(map[string]string, len(kinds))
+	for _, kind := range kinds {
+		tokens[kind] = watcher.ScopeToken(review.ScopeOf(kind))
+	}
+	previous := m.liveTokens
+	m.liveTokens = tokens
+	if previous == nil {
+		return false
+	}
+	active := m.State.Scope
+	if active == review.ScopeTurn || active == review.ScopeSession {
+		if tokens[active] == "" || tokens[active] == previous[active] {
+			return false
+		}
+		m.refreshScope()
+		if m.fallbackFrom == "" {
+			// refreshScope keeps the fallback note when the turn went empty.
+			m.State.Message = active + " updated"
+		}
+		return true
+	}
+	kind := m.fallbackFrom
+	if kind == "" || active != review.ScopeWorkingTree || tokens[kind] == "" || tokens[kind] == previous[kind] {
+		return false
+	}
+	view, err := openScope(m.Service, review.ScopeOf(kind))
+	if err != nil || len(view.Files) == 0 {
+		return false
+	}
+	m.switchScope(review.ScopeOf(kind))
+	m.State.Message = kind + " updated"
+	return true
 }
 
 func (m *Model) cycleScope() {

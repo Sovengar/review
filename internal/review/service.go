@@ -296,6 +296,24 @@ func (s *Service) RawDiff(scope string) (string, error) {
 	return s.RawDiffScope(ScopeOf(scope))
 }
 
+// ScopeToken is a cheap change token for a scope that never creates a
+// snapshot: the cockpit polls it so an open turn or session pane follows the
+// agent. An empty token means the scope cannot be watched this way.
+func (s *Service) ScopeToken(sp Scope) string {
+	turns, err := s.Snapshots.TurnSnapshots()
+	if err != nil || len(turns) == 0 {
+		return ""
+	}
+	newest := turns[len(turns)-1].Ref
+	switch sp.Kind {
+	case snapshot.ScopeTurn:
+		return s.Store.TurnStart(s.Session) + "|" + newest
+	case snapshot.ScopeSession:
+		return newest
+	}
+	return ""
+}
+
 // withTurnStart fills the current turn boundary from session state. It is the
 // single reader of that state, so the TUI, the raw diff, the bundle, the API
 // report and coverage all resolve the same turn.

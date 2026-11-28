@@ -112,6 +112,11 @@ review tui --scope workingtree --watch
 settle, then captures a fresh workingtree snapshot and reloads the diff. It is
 debounced; no stdout is written while the cockpit is running.
 
+Turn and session scopes are live without any flag: the cockpit polls the ref
+names and the recorded turn boundary, so a finished agent turn appears in an
+open side pane on its own. The cursor stays on the same file and line, and an
+empty turn falls back to the working tree like the first open does.
+
 For a pager-friendly escape hatch, pipe the raw patch instead of opening the
 cockpit:
 

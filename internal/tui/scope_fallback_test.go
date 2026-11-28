@@ -13,6 +13,7 @@ type scopedFake struct {
 	*fakeService
 	byKind map[string]wire.View
 	asked  []string
+	tokens map[string]string
 }
 
 func (f *scopedFake) OpenScopeSpec(sp review.Scope) (wire.View, error) {
@@ -23,6 +24,8 @@ func (f *scopedFake) OpenScopeSpec(sp review.Scope) (wire.View, error) {
 	}
 	return v, nil
 }
+
+func (f *scopedFake) ScopeToken(sp review.Scope) string { return f.tokens[sp.Kind] }
 
 func (f *scopedFake) askedFor(kind string) bool {
 	for _, k := range f.asked {

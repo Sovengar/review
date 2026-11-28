@@ -800,14 +800,15 @@ func renderFilesPane(s State, w, h int, t theme) []string {
 		}
 		stats := ""
 		if st.status != "" {
-			stats = fmt.Sprintf(" +%d -%d", st.add, st.del)
+			stats = " " + t.fg(cAdd).Render(fmt.Sprintf("+%d", st.add)) +
+				" " + t.fg(cDel).Render(fmt.Sprintf("-%d", st.del))
 		}
 		badge := ""
 		if contract, ok := contractFor(s.View, r.path); ok {
 			badge = apiBadge(contract, t)
 		}
 		line := cursor + indent + t.fg(color).Render(glyph) + " " + t.fg(cText).Render(r.label) +
-			badge + t.fg(cAdd).Render(stats) + t.fg(cDim).Render(marker)
+			badge + stats + t.fg(cDim).Render(marker)
 		content = append(content, line)
 	}
 	return paneBoxTitle(content, w, h, s.Focus == PaneFiles, "Explorer", t)
@@ -973,7 +974,8 @@ func fileHeaderText(s State, d wire.FileDiff, t theme) string {
 		name = "a/" + name + " -> b/" + name
 	}
 	out := t.bold(cFile).Render(name) + " " + t.fg(color).Render(glyph) +
-		t.fg(cAdd).Render(fmt.Sprintf(" +%d -%d", d.Additions, d.Deletions))
+		" " + t.fg(cAdd).Render(fmt.Sprintf("+%d", d.Additions)) +
+		" " + t.fg(cDel).Render(fmt.Sprintf("-%d", d.Deletions))
 	return out
 }
 

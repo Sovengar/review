@@ -124,6 +124,12 @@ works.
 
 ## Cockpit
 
+Changed lines use delta's within-line diff: the removed and added sides of a
+block are paired, tokenised and aligned, and only the sections that really
+changed get the stronger red or green emphasis. The rest of the line keeps the
+plain tint and its syntax colours. Lines with no homologous partner stay
+whole-line.
+
 The TUI is a pure projection of one `State` struct. It performs no git invocation
 and no store mutation logic; tree, file, comment, bundle and handoff operations go
 through the `review` service.

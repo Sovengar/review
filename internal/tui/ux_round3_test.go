@@ -241,6 +241,9 @@ func TestTitleBarHasNoFilesCountOrRefNoiseByDefault(t *testing.T) {
 		t.Fatalf("short session id missing or not shortened:\n%s", frame)
 	}
 	titleLine := strings.Split(frame, "\n")[0]
+	if !strings.HasSuffix(strings.TrimRight(titleLine, " "), "session-") {
+		t.Fatalf("session id is not pinned to the right edge: %q", titleLine)
+	}
 	for _, noise := range []string{"files 3", "files ", "fromref", "toref", "scope="} {
 		if strings.Contains(titleLine, noise) {
 			t.Fatalf("title leaked %q:\n%s", noise, frame)

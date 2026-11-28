@@ -346,6 +346,11 @@ func renderTitleBar(s State, cols int, t theme) string {
 	if s.InfoLine && (s.View.Refs.From != "" || s.View.Refs.To != "") {
 		title += "  · " + shortRef(s.View.Refs.From) + " → " + shortRef(s.View.Refs.To)
 	}
+	// Scope totals close the bar. They are the first thing truncation drops, so
+	// a narrow terminal keeps the scope, the message and the refs intact.
+	if add, del := scopeTotals(s.View.Files); add+del > 0 {
+		title += fmt.Sprintf("  · +%d -%d", add, del)
+	}
 	title += " "
 	return t.bold(cText).Render(fit(title, cols))
 }
@@ -964,6 +969,16 @@ func fileLines(s State, t theme) []contentLine {
 		out = append(out, contentLine{text: marker + num + " " + text, current: cur, bg: bg, inline: inline})
 	}
 	return out
+}
+
+// scopeTotals sums the whole scope, so the title bar answers "how big is this
+// review" for whichever scope is open: turn, session or workingtree.
+func scopeTotals(files []wire.FileDiff) (add, del int) {
+	for _, f := range files {
+		add += f.Additions
+		del += f.Deletions
+	}
+	return add, del
 }
 
 func fileHeaderText(s State, d wire.FileDiff, t theme) string {

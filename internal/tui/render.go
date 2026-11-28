@@ -1191,7 +1191,7 @@ func fileLineText(lines []wire.FileLine, number int) string {
 	return lines[number-1].Text
 }
 
-func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.DiffLine, fileIdx, hi int, matches []searchMatch, oldLine, newLine int) contentLine {
+func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.DiffLine, fileIdx, hi int, matches []searchMatch, emph []span, oldLine, newLine int) contentLine {
 	oldNum, newNum := "", ""
 	cur := false
 	sign := " "
@@ -1235,6 +1235,16 @@ func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.D
 		if highlighted, ok := searchHighlightLine(t, l.Text, s, matches, fileIdx, hi, ln, side); ok {
 			text = highlighted
 		}
+	}
+	if t.enabled && len(emph) > 0 {
+		emphBg := ""
+		switch l.Kind {
+		case "add":
+			emphBg = cAddEmph
+		case "del":
+			emphBg = cDelEmph
+		}
+		text = overlayEmphBg(text, emph, emphBg, bg)
 	}
 	inline := ""
 	ln, side := l.NewLine, wire.SideNew
@@ -1282,7 +1292,7 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			}
 			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
 				Kind: "context", OldLine: oldLine, NewLine: newLine, Text: text,
-			}, fileIdx, hi, searchMatches, oldLine, newLine))
+			}, fileIdx, hi, searchMatches, nil, oldLine, newLine))
 			if oldPos > 0 {
 				oldPos++
 			}
@@ -1312,14 +1322,15 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})
 		}
 		oldLine, newLine := h.OldStart, h.NewStart
-		for _, l := range h.Lines {
+		emph := hunkEmphasis(h.Lines)
+		for li, l := range h.Lines {
 			if l.OldLine > 0 {
 				oldLine = l.OldLine
 			}
 			if l.NewLine > 0 {
 				newLine = l.NewLine
 			}
-			out = append(out, diffLineRow(s, d, t, lexer, l, fileIdx, hi, searchMatches, oldLine, newLine))
+			out = append(out, diffLineRow(s, d, t, lexer, l, fileIdx, hi, searchMatches, emph[li].spans, oldLine, newLine))
 			switch l.Kind {
 			case "add":
 				newLine++
@@ -1337,7 +1348,7 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 		for oldPos > 0 && oldPos <= totalLines {
 			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
 				Kind: "context", OldLine: oldPos, Text: fileLineText(s.File.Lines, oldPos),
-			}, fileIdx, len(d.Hunks)-1, searchMatches, oldPos, 0))
+			}, fileIdx, len(d.Hunks)-1, searchMatches, nil, oldPos, 0))
 			oldPos++
 		}
 	} else {
@@ -1348,7 +1359,7 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			}
 			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
 				Kind: "context", OldLine: oldLine, NewLine: newPos, Text: fileLineText(s.File.Lines, newPos),
-			}, fileIdx, len(d.Hunks)-1, searchMatches, oldLine, newPos))
+			}, fileIdx, len(d.Hunks)-1, searchMatches, nil, oldLine, newPos))
 			if oldPos > 0 {
 				oldPos++
 			}
@@ -1432,7 +1443,7 @@ func renderDiffLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 }
 
 // splitSideLine is splitSide without needing the whole diff path.
-func splitSideLine(s State, t theme, lexer chroma.Lexer, path string, l wire.DiffLine, number int, sign, color, side string, width int, matches []searchMatch, fileIdx, hi int, withInline bool) (string, bool) {
+func splitSideLine(s State, t theme, lexer chroma.Lexer, path string, l wire.DiffLine, number int, sign, color, side string, width int, matches []searchMatch, emph []span, fileIdx, hi int, withInline bool) (string, bool) {
 	if width <= 0 || number <= 0 {
 		return strings.Repeat(" ", maxInt(0, width)), false
 	}
@@ -1446,6 +1457,16 @@ func splitSideLine(s State, t theme, lexer chroma.Lexer, path string, l wire.Dif
 		if highlighted, ok := searchHighlightLine(t, l.Text, s, matches, fileIdx, hi, number, side); ok {
 			text = highlighted
 		}
+	}
+	if t.enabled && len(emph) > 0 {
+		emphBg := ""
+		switch sign {
+		case "+":
+			emphBg = cAddEmph
+		case "-":
+			emphBg = cDelEmph
+		}
+		text = overlayEmphBg(text, emph, emphBg, "")
 	}
 	inline := ""
 	if withInline && (!s.Editor || s.LineCursor+1 != number) {
@@ -1485,10 +1506,10 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 		left, lc := strings.Repeat(" ", leftW), false
 		right, rc := strings.Repeat(" ", rightW), false
 		if oldLine > 0 {
-			left, lc = splitSideLine(s, t, lexer, d.Path, l, oldLine, " ", cText, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
+			left, lc = splitSideLine(s, t, lexer, d.Path, l, oldLine, " ", cText, wire.SideOld, leftW, searchMatches, nil, fileIdx, hi, true)
 		}
 		if newLine > 0 {
-			right, rc = splitSideLine(s, t, lexer, d.Path, l, newLine, " ", cText, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+			right, rc = splitSideLine(s, t, lexer, d.Path, l, newLine, " ", cText, wire.SideNew, rightW, searchMatches, nil, fileIdx, hi, true)
 		}
 		out = append(out, contentLine{text: left + sep + right, current: lc || rc})
 	}
@@ -1532,34 +1553,37 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})
 		}
 
-		var dels, adds []wire.DiffLine
+		emph := hunkEmphasis(h.Lines)
+		var dels, adds []int
 		flush := func() {
 			n := maxInt(len(dels), len(adds))
 			for i := 0; i < n; i++ {
 				left, lc := strings.Repeat(" ", leftW), false
 				right, rc := strings.Repeat(" ", rightW), false
 				if i < len(dels) {
-					l := dels[i]
-					left, lc = splitSideLine(s, t, lexer, d.Path, l, l.OldLine, "-", cDel, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
+					li := dels[i]
+					l := h.Lines[li]
+					left, lc = splitSideLine(s, t, lexer, d.Path, l, l.OldLine, "-", cDel, wire.SideOld, leftW, searchMatches, emph[li].spans, fileIdx, hi, true)
 				}
 				if i < len(adds) {
-					l := adds[i]
-					right, rc = splitSideLine(s, t, lexer, d.Path, l, l.NewLine, "+", cAdd, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+					li := adds[i]
+					l := h.Lines[li]
+					right, rc = splitSideLine(s, t, lexer, d.Path, l, l.NewLine, "+", cAdd, wire.SideNew, rightW, searchMatches, emph[li].spans, fileIdx, hi, true)
 				}
 				out = append(out, contentLine{text: left + sep + right, current: lc || rc})
 			}
 			dels, adds = nil, nil
 		}
-		for _, l := range h.Lines {
+		for li, l := range h.Lines {
 			switch l.Kind {
 			case "del":
-				dels = append(dels, l)
+				dels = append(dels, li)
 			case "add":
-				adds = append(adds, l)
+				adds = append(adds, li)
 			default:
 				flush()
-				left, _ := splitSideLine(s, t, lexer, d.Path, l, l.OldLine, " ", cText, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
-				right, rc := splitSideLine(s, t, lexer, d.Path, l, l.NewLine, " ", cText, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+				left, _ := splitSideLine(s, t, lexer, d.Path, l, l.OldLine, " ", cText, wire.SideOld, leftW, searchMatches, nil, fileIdx, hi, true)
+				right, rc := splitSideLine(s, t, lexer, d.Path, l, l.NewLine, " ", cText, wire.SideNew, rightW, searchMatches, nil, fileIdx, hi, true)
 				out = append(out, contentLine{text: left + sep + right, current: rc})
 			}
 		}

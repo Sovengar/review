@@ -32,8 +32,8 @@ const (
 	cSent    = "114"
 	cError   = "203"
 	cFile    = "117"
-	cAddEmph = "28"
-	cDelEmph = "88"
+	cAddEmph = "34"
+	cDelEmph = "124"
 	cMarker  = "212"
 	cAgent   = "141"
 )

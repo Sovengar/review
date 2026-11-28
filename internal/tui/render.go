@@ -1202,14 +1202,14 @@ func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.D
 			newNum = fmt.Sprintf("%d", newLine)
 		}
 		sign = "+"
-		color, bg = cAdd, "22"
+		color = cAdd
 		cur = newLine > 0 && newLine == s.LineCursor+1
 	case "del":
 		if oldLine > 0 {
 			oldNum = fmt.Sprintf("%d", oldLine)
 		}
 		sign = "-"
-		color, bg = cDel, "52"
+		color = cDel
 		cur = oldLine > 0 && oldLine == s.LineCursor+1
 	default:
 		if oldLine > 0 {

@@ -142,7 +142,7 @@ func TestKeepOpenSendKeepsCockpitRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	m.Finish = func(action string) error { got = append(got, action); return nil }
+	m.Finish = func(action string, _ review.Scope) error { got = append(got, action); return nil }
 	if m.Update(KeyMsg{Key: "s"}) {
 		t.Fatal("send closed the cockpit under keep-open")
 	}
@@ -175,7 +175,7 @@ func TestKeepOpenCancelStillWritesHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	m.Finish = func(action string) error { got = append(got, action); return nil }
+	m.Finish = func(action string, _ review.Scope) error { got = append(got, action); return nil }
 	if !m.Update(KeyMsg{Key: "q"}) {
 		t.Fatal("quit stayed in the cockpit")
 	}
@@ -187,7 +187,7 @@ func TestKeepOpenCancelStillWritesHandoff(t *testing.T) {
 func TestSendAndCancelCallFinish(t *testing.T) {
 	_, m := fixture(t)
 	var got []string
-	m.Finish = func(action string) error { got = append(got, action); return nil }
+	m.Finish = func(action string, _ review.Scope) error { got = append(got, action); return nil }
 	m.Update(KeyMsg{Key: "s"})
 	m.Update(KeyMsg{Key: "q"})
 	if len(got) != 2 || got[0] != wire.ActionSend || got[1] != wire.ActionCancel {

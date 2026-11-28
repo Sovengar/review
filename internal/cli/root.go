@@ -504,8 +504,11 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 		if *keepOpen {
 			opts = append(opts, tui.WithKeepOpen())
 		}
-		err := tui.RunWithEditorWatch(svc, svc.Session, sp, *handoff, *delivery, func(a string) error {
+		err := tui.RunWithEditorWatch(svc, svc.Session, sp, *handoff, *delivery, func(a string, active review.Scope) error {
 			finished = a
+			// The cockpit may have fallen back to another scope (an empty
+			// session, for example), so the handoff follows the active one.
+			sp = active
 			if *handoff != "" {
 				_, err := finishHandoff(svc, sp, *handoff, a, *delivery)
 				return err

@@ -113,7 +113,9 @@ type Model struct {
 	Service     Service
 	HandoffPath string
 	Delivery    string
-	Finish      func(action string) error
+	// Finish writes the handoff. It receives the scope the cockpit is on
+	// now, which can differ from the requested one (see NewModelScope).
+	Finish func(action string, sp review.Scope) error
 
 	// keepOpen makes send a non-terminal action: the cockpit writes the
 	// handoff, reloads the comments and stays on screen. The side-pane
@@ -147,10 +149,20 @@ func NewModel(svc Service, session, scope, handoffPath, delivery string, opts ..
 }
 
 // NewModelScope opens a parameterised scope (commit or commits included).
+// A turn or session scope with nothing in it falls back to the working tree:
+// an empty session is common (a new session has one snapshot), and a cockpit
+// with no files cannot take a comment at all.
 func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, delivery string, opts ...Option) (*Model, error) {
 	view, err := openScope(svc, sp)
 	if err != nil {
 		return nil, err
+	}
+	emptyScope, fellBack := "", false
+	if len(view.Files) == 0 && (sp.Kind == review.ScopeTurn || sp.Kind == review.ScopeSession) {
+		if wt, werr := openScope(svc, review.ScopeOf(review.ScopeWorkingTree)); werr == nil && len(wt.Files) > 0 {
+			emptyScope, fellBack = sp.Kind, true
+			sp, view = review.ScopeOf(review.ScopeWorkingTree), wt
+		}
 	}
 	sort.SliceStable(view.Files, func(i, j int) bool { return view.Files[i].Path < view.Files[j].Path })
 	tree, err := svc.ListTree(view.Refs.To)
@@ -182,6 +194,10 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 	}
 	if len(view.Files) > 0 {
 		_ = m.openPath(view.Files[0].Path)
+	}
+	// openPath clears the footer, so the fallback note is set last.
+	if fellBack {
+		m.State.Message = emptyScope + " scope empty · showing working tree"
 	}
 	return m, nil
 }
@@ -243,7 +259,7 @@ func (m *Model) Update(msg KeyMsg) bool {
 			return true
 		}
 		if m.Finish != nil {
-			if err := m.Finish(wire.ActionCancel); err != nil {
+			if err := m.Finish(wire.ActionCancel, m.scope); err != nil {
 				m.State.Message = err.Error()
 				return false
 			}
@@ -251,7 +267,7 @@ func (m *Model) Update(msg KeyMsg) bool {
 		return true
 	case "s":
 		if m.Finish != nil {
-			if err := m.Finish(wire.ActionSend); err != nil {
+			if err := m.Finish(wire.ActionSend, m.scope); err != nil {
 				m.State.Message = err.Error()
 				return false
 			}
@@ -1138,9 +1154,15 @@ func (m *Model) commitEditor() error {
 	if scope == "" {
 		scope = wire.ScopeLine
 	}
+	// A deleted file only exists on the old side, so its comment anchors to the
+	// from ref; the to ref would reject the path as missing.
+	ref := m.State.View.Refs.To
+	if m.State.File.Side == wire.SideOld {
+		ref = m.State.View.Refs.From
+	}
 	in := review.CommentInput{
 		Path: m.State.File.Path, Side: m.State.File.Side,
-		Scope: scope, SnapshotRef: m.State.View.Refs.To, Body: m.State.EditorText,
+		Scope: scope, SnapshotRef: ref, Body: m.State.EditorText,
 	}
 	switch scope {
 	case wire.ScopeFile:

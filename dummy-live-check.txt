@@ -1,0 +1,6 @@
+# Dummy live-check file
+
+Created to prove the cockpit follows a new turn snapshot live.
+
+- turn snapshot appears after this agent turn settles
+- open pane should switch to the new diff by itself

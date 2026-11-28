@@ -688,15 +688,23 @@ func paneTopBorder(w int, title string, focused bool, t theme) string {
 	if fill < 0 {
 		fill = 0
 	}
-	top := "╭─" + text + strings.Repeat("─", fill) + "╮"
-	if t.enabled {
-		color := cBorder
-		if focused {
-			color = cActive
-		}
-		return t.fg(color).Render(top)
+	tail := strings.Repeat("─", fill) + "╮"
+	if !t.enabled {
+		return "╭─" + text + tail
 	}
-	return top
+	color := cBorder
+	if focused {
+		color = cActive
+	}
+	border := t.fg(color)
+	// The title may carry its own colour (the file header does). Style the
+	// border segments separately: one Render around the whole line would let
+	// the title's final reset leave the remaining rule in the default colour,
+	// which reads as a white stretch on a dark theme.
+	if strings.ContainsRune(text, 0x1b) {
+		return border.Render("╭─") + text + border.Render(tail)
+	}
+	return border.Render("╭─" + text + tail)
 }
 
 func paneBoxTitle(content []string, w, h int, focused bool, title string, t theme) []string {

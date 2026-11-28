@@ -324,21 +324,15 @@ func normaliseFrame(lines []string, cols, rows int) string {
 }
 
 // renderTitleBar builds one segmented bar: a coloured scope chip, the scope
-// totals, the session, the layout, the notes toggle and then whatever status
-// the cockpit has to report. Segments are styled before the join, so no inner
-// reset can cancel the style of what follows.
+// totals, the layout, the notes toggle and then whatever status the cockpit has
+// to report. The session id is not status: it sits alone at the right edge.
+// Segments are styled before the join, so no inner reset can cancel the style
+// of what follows.
 func renderTitleBar(s State, cols int, t theme) string {
 	sep := t.fg(cBorder).Render("  ·  ")
 	parts := []string{scopeChip(s, t)}
 	if add, del := scopeTotals(s.View.Files); add+del > 0 {
 		parts = append(parts, t.bold(cAdd).Render(fmt.Sprintf("+%d", add))+" "+t.bold(cDel).Render(fmt.Sprintf("-%d", del)))
-	}
-	if s.Session != "" && s.Session != "default" {
-		id := s.Session
-		if len([]rune(id)) > 8 {
-			id = string([]rune(id)[:8])
-		}
-		parts = append(parts, t.fg(cDim).Render(id))
 	}
 	parts = append(parts, t.fg(cBorder).Render("layout ")+t.fg(cText).Render(layoutSegment(s)))
 	parts = append(parts, notesSegment(s, t))
@@ -354,7 +348,35 @@ func renderTitleBar(s State, cols int, t theme) string {
 		parts = append(parts, t.fg(cDim).Render(shortRef(s.View.Refs.From))+
 			t.fg(cBorder).Render(" → ")+t.fg(cDim).Render(shortRef(s.View.Refs.To)))
 	}
-	return fit(" "+strings.Join(parts, sep), cols)
+	return titleBarLine(strings.Join(parts, sep), sessionBadge(s, t), cols)
+}
+
+// titleBarLine lays the left segments out and pins the session badge to the
+// right edge. A bar too narrow for both keeps the left segments and drops the
+// badge: the session id is the least useful thing on the line.
+func titleBarLine(left, right string, cols int) string {
+	left = " " + left
+	rightWidth := ansi.StringWidth(right)
+	if right == "" || cols-rightWidth-1 < 20 {
+		return fit(left, cols)
+	}
+	line := fit(left, cols-rightWidth-1) + " " + right
+	if pad := cols - ansi.StringWidth(line); pad > 0 {
+		line += strings.Repeat(" ", pad)
+	}
+	return line
+}
+
+// sessionBadge is the short session id pinned to the right edge.
+func sessionBadge(s State, t theme) string {
+	if s.Session == "" || s.Session == "default" {
+		return ""
+	}
+	id := s.Session
+	if len([]rune(id)) > 8 {
+		id = string([]rune(id)[:8])
+	}
+	return t.fg(cDim).Render(id)
 }
 
 // scopeChip colours the scope itself: pink for a turn, blue for a session,

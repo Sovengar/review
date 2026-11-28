@@ -155,7 +155,7 @@ func TestLineModeAndRunFallback(t *testing.T) {
 	os.Stdin, os.Stdout, os.Stderr = in, stdout, stderr
 	svc, _ := fixture(t)
 	called := false
-	err := Run(svc, "s", review.ScopeOf("turn"), "h", wire.DeliverySend, func(action string) error {
+	err := Run(svc, "s", review.ScopeOf("turn"), "h", wire.DeliverySend, func(action string, _ review.Scope) error {
 		called = true
 		return nil
 	})

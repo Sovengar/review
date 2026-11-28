@@ -124,7 +124,7 @@ func TestPickerSpaceMarkedRangeIsInclusiveOldestFirst(t *testing.T) {
 func TestPickerConsumesGlobalKeys(t *testing.T) {
 	_, m := pickerFixture(t)
 	var finished []string
-	m.Finish = func(action string) error { finished = append(finished, action); return nil }
+	m.Finish = func(action string, _ review.Scope) error { finished = append(finished, action); return nil }
 	m.Update(KeyMsg{Key: "t"})
 	m.Update(KeyMsg{Key: "s"})
 	m.Update(KeyMsg{Key: "q"})

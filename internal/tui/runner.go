@@ -59,14 +59,14 @@ func readInput(r *bufio.Reader, out chan<- inputEvent) {
 // Model. The handoff is written by finish, which is the last action before
 // returning. A defer restores the terminal, so panics and early returns leave
 // neither raw mode nor the alternate screen behind.
-func Run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error) error {
+func Run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error) error {
 	return run(svc, session, scope, handoffPath, delivery, finish, nil, false)
 }
 
 // RunWithEditor behaves like Run and additionally handles "E" by suspending the
 // renderer, restoring the terminal, running editor with stdio inherited, then
 // resuming the exact same state.
-func RunWithEditor(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error) error {
+func RunWithEditor(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error, editor func(path string, line int) error) error {
 	return run(svc, session, scope, handoffPath, delivery, finish, editor, false)
 }
 
@@ -78,11 +78,11 @@ type WatchService interface {
 
 // RunWithEditorWatch behaves like RunWithEditor and, when watch is true,
 // reloads the workingtree scope after the worktree settles.
-func RunWithEditorWatch(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
+func RunWithEditorWatch(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
 	return run(svc, session, scope, handoffPath, delivery, finish, editor, watch, opts...)
 }
 
-func run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
+func run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
 	m, err := NewModelScope(svc, session, scope, handoffPath, delivery, opts...)
 	if err != nil {
 		return err

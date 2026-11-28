@@ -458,6 +458,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	action := fs.String("action", "none", "headless action: send, cancel or none")
 	delivery := fs.String("delivery", wire.DeliverySend, "send, steer or followUp")
 	watch := fs.Bool("watch", false, "reload workingtree scope when the worktree changes")
+	keepOpen := fs.Bool("keep-open", false, "keep the cockpit open after send (side-pane mode)")
 	task := fs.String("task", "", "tsk task id: enables the T requirement-coverage overlay")
 	fs.Usage = func() { fmt.Fprint(stderr, tuiHelpText()) }
 	if err := fs.Parse(args); err != nil {
@@ -499,6 +500,10 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	}
 	if !*headless {
 		finished := ""
+		opts := []tui.Option{tui.WithTask(*task)}
+		if *keepOpen {
+			opts = append(opts, tui.WithKeepOpen())
+		}
 		err := tui.RunWithEditorWatch(svc, svc.Session, sp, *handoff, *delivery, func(a string) error {
 			finished = a
 			if *handoff != "" {
@@ -508,7 +513,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 			return nil
 		}, func(path string, line int) error {
 			return openEditor(svc.Repo.Root, path, line)
-		}, *watch, tui.WithTask(*task))
+		}, *watch, opts...)
 		if err != nil {
 			return report(stdout, stderr, nil, err)
 		}
@@ -783,6 +788,8 @@ Options:
   --handoff   write the handoff JSON atomically instead of printing markdown
   --delivery  send | steer | followUp (default send)
   --watch     reload workingtree scope when the worktree changes (debounced)
+  --keep-open keep the cockpit open after send (side-pane mode: the handoff
+              is delivered by a file poller, not by the exit code)
 
 The cockpit commit picker (t) lists the newest commits first: enter reviews one
 commit, space marks a range endpoint and enter reviews the inclusive range.

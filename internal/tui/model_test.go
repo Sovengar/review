@@ -135,6 +135,55 @@ func TestCommentEditorUsesReviewService(t *testing.T) {
 	}
 }
 
+func TestKeepOpenSendKeepsCockpitRunning(t *testing.T) {
+	svc, _ := fixture(t)
+	m, err := NewModel(svc, "s", "turn", "handoff.json", wire.DeliverySend, WithKeepOpen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	m.Finish = func(action string) error { got = append(got, action); return nil }
+	if m.Update(KeyMsg{Key: "s"}) {
+		t.Fatal("send closed the cockpit under keep-open")
+	}
+	if len(got) != 1 || got[0] != wire.ActionSend {
+		t.Fatalf("finish calls=%v", got)
+	}
+	if !strings.Contains(m.State.Message, "stays open") {
+		t.Fatalf("message=%q", m.State.Message)
+	}
+	// The same cockpit can send again: the poller consumed the first handoff.
+	if m.Update(KeyMsg{Key: "s"}) {
+		t.Fatal("second send closed the cockpit")
+	}
+	if len(got) != 2 {
+		t.Fatalf("finish calls=%v", got)
+	}
+	// Quitting after a send writes nothing, so the poller reports no cancel.
+	if !m.Update(KeyMsg{Key: "q"}) {
+		t.Fatal("quit stayed in the cockpit")
+	}
+	if len(got) != 2 {
+		t.Fatalf("quit wrote a handoff: %v", got)
+	}
+}
+
+func TestKeepOpenCancelStillWritesHandoff(t *testing.T) {
+	svc, _ := fixture(t)
+	m, err := NewModel(svc, "s", "turn", "handoff.json", wire.DeliverySend, WithKeepOpen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	m.Finish = func(action string) error { got = append(got, action); return nil }
+	if !m.Update(KeyMsg{Key: "q"}) {
+		t.Fatal("quit stayed in the cockpit")
+	}
+	if len(got) != 1 || got[0] != wire.ActionCancel {
+		t.Fatalf("finish calls=%v", got)
+	}
+}
+
 func TestSendAndCancelCallFinish(t *testing.T) {
 	_, m := fixture(t)
 	var got []string

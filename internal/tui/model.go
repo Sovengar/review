@@ -115,6 +115,15 @@ type Model struct {
 	Delivery    string
 	Finish      func(action string) error
 
+	// keepOpen makes send a non-terminal action: the cockpit writes the
+	// handoff, reloads the comments and stays on screen. The side-pane
+	// variant of the Pi extension polls the handoff file, so the cockpit may
+	// outlive one send.
+	keepOpen bool
+	// sent records that a send already happened, so a later quit writes no
+	// second handoff (the extension consumed the first one).
+	sent bool
+
 	cache            map[string]wire.File
 	pendingSelection bool
 	commentScope     string
@@ -128,6 +137,10 @@ type Option func(*Model)
 
 // WithTask names the tsk task behind the requirement coverage overlay.
 func WithTask(id string) Option { return func(m *Model) { m.State.TaskID = id } }
+
+// WithKeepOpen makes send keep the cockpit running. It is the side-pane mode:
+// the handoff consumer polls the file, so the process does not have to exit.
+func WithKeepOpen() Option { return func(m *Model) { m.keepOpen = true } }
 
 func NewModel(svc Service, session, scope, handoffPath, delivery string, opts ...Option) (*Model, error) {
 	return NewModelScope(svc, session, review.ScopeOf(scope), handoffPath, delivery, opts...)
@@ -224,6 +237,11 @@ func (m *Model) Update(msg KeyMsg) bool {
 	}
 	switch k {
 	case "q", "esc", "ctrl-c":
+		if m.keepOpen && m.sent {
+			// The sent handoff was already consumed: quitting writes nothing,
+			// so the poller never reports a cancel after a delivery.
+			return true
+		}
 		if m.Finish != nil {
 			if err := m.Finish(wire.ActionCancel); err != nil {
 				m.State.Message = err.Error()
@@ -238,7 +256,13 @@ func (m *Model) Update(msg KeyMsg) bool {
 				return false
 			}
 		}
-		return true
+		if !m.keepOpen {
+			return true
+		}
+		m.sent = true
+		m.reloadComments()
+		m.State.Message = "sent; cockpit stays open, q closes it"
+		return false
 	case "tab":
 		m.cycleScope()
 	case "t":

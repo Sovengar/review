@@ -126,9 +126,10 @@ works.
 
 Changed lines use delta's within-line diff: the removed and added sides of a
 block are paired, tokenised and aligned, and only the sections that really
-changed get the stronger red or green emphasis. The rest of the line keeps the
-plain tint and its syntax colours. Lines with no homologous partner stay
-whole-line.
+changed get a red or green block. No line is tinted end to end, so the diff
+stays quiet and the eye lands on the words that moved. A line with no
+homologous partner shows no block at all; the coloured gutter sign still marks
+it as added or removed.
 
 The TUI is a pure projection of one `State` struct. It performs no git invocation
 and no store mutation logic; tree, file, comment, bundle and handoff operations go

@@ -102,7 +102,7 @@ func TestOverlayEmphBgKeepsHighlightAcrossReset(t *testing.T) {
 	styled := "\x1b[38;5;114mkeep \x1b[0m\x1b[38;5;203mchanged\x1b[0m tail"
 	spans := []span{{start: 5, end: 12}}
 	out := overlayEmphBg(styled, spans, cAddEmph, "22")
-	if !strings.Contains(out, "\x1b[48;5;28m") {
+	if !strings.Contains(out, "\x1b[48;5;34m") {
 		t.Fatalf("emphasis background missing: %q", out)
 	}
 	if !strings.Contains(out, "\x1b[22m\x1b[48;5;22m") {
@@ -112,7 +112,7 @@ func TestOverlayEmphBgKeepsHighlightAcrossReset(t *testing.T) {
 		t.Fatalf("visible text changed: %q", got)
 	}
 	// Every reset inside the span must be followed by the emphasis style again.
-	inside := out[strings.Index(out, "changed")-len("\x1b[48;5;28m\x1b[1m"):]
+	inside := out[strings.Index(out, "changed")-len("\x1b[48;5;34m\x1b[1m"):]
 	if !strings.Contains(inside, "\x1b[1m") {
 		t.Fatalf("bold lost inside span: %q", out)
 	}
@@ -126,13 +126,15 @@ func TestRenderEmphasisesChangedWordsOnly(t *testing.T) {
 	if !strings.Contains(plain, "println(\"old\")") {
 		t.Fatalf("removed line missing:\n%s", plain)
 	}
-	if !strings.Contains(frame, "\x1b[48;5;88m") {
+	if !strings.Contains(frame, "\x1b[48;5;124m") {
 		t.Fatalf("removed emphasis background missing")
 	}
-	if !strings.Contains(frame, "\x1b[48;5;28m") {
+	if !strings.Contains(frame, "\x1b[48;5;34m") {
 		t.Fatalf("added emphasis background missing")
 	}
-	if !strings.Contains(frame, "\x1b[48;5;52m") {
-		t.Fatalf("plain removed background lost")
+	for _, bg := range []string{"\x1b[48;5;22m", "\x1b[48;5;52m"} {
+		if strings.Contains(frame, bg) {
+			t.Fatalf("diff line still tinted end to end (%s)", bg)
+		}
 	}
 }

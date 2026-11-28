@@ -91,9 +91,51 @@ type View struct {
 	Files        []FileDiff      `json:"files"`
 	Comments     []Comment       `json:"comments"`
 	Capabilities map[string]bool `json:"capabilities"`
+	// APIContracts is appended so older decoders keep working. It stays nil
+	// when the diff carries no OpenAPI/Swagger spec.
+	APIContracts []APIContract `json:"apiContracts,omitempty"`
 }
 
 func (View) RecordType() string { return "view" }
+
+const (
+	APIKindBreaking    = "breaking"
+	APIKindNonBreaking = "nonBreaking"
+)
+
+// APIChange is one contract change reported by the API differ.
+type APIChange struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Text    string `json:"text"`
+	Path    string `json:"path,omitempty"`
+	Method  string `json:"method,omitempty"`
+	Pointer string `json:"pointer,omitempty"`
+}
+
+// APIContract is the contract diff of one spec file in the reviewed change.
+// Err is set when the pair could not be compared; the rest of the review keeps
+// working and the message is actionable on its own.
+type APIContract struct {
+	Path        string      `json:"path"`
+	Breaking    []APIChange `json:"breaking"`
+	NonBreaking []APIChange `json:"nonBreaking"`
+	Err         string      `json:"err,omitempty"`
+}
+
+func (c APIContract) Empty() bool {
+	return len(c.Breaking) == 0 && len(c.NonBreaking) == 0 && c.Err == ""
+}
+
+// APIReport is the headless answer of `review api`.
+type APIReport struct {
+	Envelope
+	Scope     string        `json:"scope"`
+	Refs      Refs          `json:"refs"`
+	Contracts []APIContract `json:"contracts"`
+}
+
+func (APIReport) RecordType() string { return "api" }
 
 type FileLine struct {
 	N    int    `json:"n"`

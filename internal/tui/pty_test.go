@@ -865,21 +865,21 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 		p.waitExit(5 * time.Second)
 	})
 
-	t.Run("auto at 100x40 chooses unified", func(t *testing.T) {
+	t.Run("auto at 100x40 chooses stacked", func(t *testing.T) {
 		handoff := filepath.Join(t.TempDir(), "handoff.json")
 		p := startPTY(t, dir, 100, 40, []string{"TERM=xterm-256color"}, bin, "tui", "--scope", "workingtree", "--session", "ptyauto", "--handoff", handoff)
 		p.waitFor(func(s string) bool {
 			f := latestPlainFrame(s)
 			return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 40
 		}, 5*time.Second)
-		p.write("vv")
+		p.write("vvv")
 		frame := p.waitFor(func(s string) bool {
-			return strings.Contains(stripANSIForLog(latestFrame(s)), "auto (unified)")
+			return strings.Contains(stripANSIForLog(latestFrame(s)), "auto (stacked)")
 		}, 3*time.Second)
 		plain := stripANSIForLog(latestFrame(frame))
 		for _, line := range strings.Split(plain, "\n") {
 			if strings.Contains(line, "old text") && strings.Contains(line, "new text") {
-				t.Fatalf("auto at 100 cols rendered split instead of unified:\n%s", plain)
+				t.Fatalf("auto at 100 cols rendered split instead of stacked:\n%s", plain)
 			}
 		}
 		p.write("q")

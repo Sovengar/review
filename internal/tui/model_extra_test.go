@@ -19,9 +19,14 @@ func (svcAdapter) ListTree(string) (wire.Tree, error) {
 func (svcAdapter) OpenFile(ref, path, side string) (wire.File, error) {
 	return wire.File{Path: path, Lines: []wire.FileLine{{N: 1, Text: "x"}}}, nil
 }
-func (svcAdapter) AddComment(in review.CommentInput) (wire.Comment, error) { return wire.Comment{}, nil }
-func (svcAdapter) DeleteComment(string) error                             { return nil }
-func (svcAdapter) MarkSent([]string) error                                { return nil }
+func (svcAdapter) AddComment(in review.CommentInput) (wire.Comment, error) {
+	return wire.Comment{}, nil
+}
+func (svcAdapter) DeleteComment(string) error { return nil }
+func (svcAdapter) MarkSent([]string) error    { return nil }
+func (svcAdapter) Coverage(string, string) (wire.CoverageReport, error) {
+	return wire.CoverageReport{}, nil
+}
 
 func TestModelKeysRenderedFrames(t *testing.T) {
 	m, err := NewModel(svcAdapter{}, "s", "turn", "", "send")

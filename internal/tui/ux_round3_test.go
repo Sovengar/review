@@ -180,7 +180,7 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		keys  []string
 	}{
 		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "Q", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "p", "E", "e", "Q", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "E", "e", "Q", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
 		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
@@ -635,78 +635,67 @@ func presentationFixture(t *testing.T) (*fakeService, *Model) {
 	return svc, m
 }
 
-func TestFilePresentationContainsUnchangedLinesAndPreservesCursorAndComments(t *testing.T) {
+func TestLayoutNoneShowsWholeFileAndKeepsCursorAndComments(t *testing.T) {
 	_, m := presentationFixture(t)
 	m.State.Focus = PaneContent
 	m.State.LineCursor = 1
 	diffFrame := Render(m.State)
 	if !strings.Contains(diffFrame, "five") || !strings.Contains(diffFrame, "four") {
-		t.Fatalf("expanded diff presentation missing unchanged lines:\n%s", diffFrame)
+		t.Fatalf("stacked layout missing unchanged lines:\n%s", diffFrame)
 	}
 	if !strings.Contains(diffFrame, "keep marker") {
-		t.Fatal("comment marker missing in diff presentation")
+		t.Fatal("comment marker missing in the stacked layout")
 	}
-	m.Update(KeyMsg{Key: "p"})
-	if m.State.Presentation != "file" || m.State.LineCursor != 1 {
-		t.Fatalf("toggle: presentation=%q cursor=%d", m.State.Presentation, m.State.LineCursor)
+	m.State.Layout = LayoutNone
+	if effectiveLayout(m.State) != LayoutNone || m.State.LineCursor != 1 {
+		t.Fatalf("none layout: effective=%q cursor=%d", effectiveLayout(m.State), m.State.LineCursor)
 	}
 	fileFrame := Render(m.State)
 	if !strings.Contains(fileFrame, "five") || !strings.Contains(fileFrame, "four") {
-		t.Fatalf("full-file presentation missing unchanged lines:\n%s", fileFrame)
+		t.Fatalf("whole-file layout missing unchanged lines:\n%s", fileFrame)
 	}
 	if !strings.Contains(fileFrame, "keep marker") {
-		t.Fatal("comment marker did not survive the toggle")
+		t.Fatal("comment marker did not survive the layout switch")
 	}
-	m.Update(KeyMsg{Key: "p"})
-	if m.State.Presentation != "diff" || m.State.LineCursor != 1 {
-		t.Fatalf("toggle back: presentation=%q cursor=%d", m.State.Presentation, m.State.LineCursor)
+	if strings.Contains(fileFrame, "(hunk 1/1)") {
+		t.Fatal("whole-file layout still renders hunk headers")
 	}
-	if !strings.Contains(Render(m.State), "five") {
-		t.Fatal("expanded diff presentation lost unchanged lines after toggle back")
+	m.State.Layout = LayoutStacked
+	if !strings.Contains(Render(m.State), "(hunk 1/1)") {
+		t.Fatal("stacked layout lost the hunk header")
 	}
 }
 
-func TestPresentationIsRememberedPerFileAndDeletedOnlyOffersDiff(t *testing.T) {
+func TestLayoutNoneFallsBackToTheDiffForDeletedFiles(t *testing.T) {
 	view := wire.View{
 		Refs: wire.Refs{From: "base", To: "head"},
-		Files: []wire.FileDiff{
-			{Path: "a.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "a"}}},
-			{Path: "b.txt", Status: "modified", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", NewStart: 1, Fingerprint: "b"}}},
-			{Path: "gone.txt", Status: "deleted", Hunks: []wire.Hunk{{Header: "@@ -1 +1 @@", OldStart: 1, NewStart: 1}}},
-		},
+		Files: []wire.FileDiff{{Path: "gone.txt", Status: "deleted", Hunks: []wire.Hunk{{
+			Header: "@@ -1,2 +0,0 @@", OldStart: 1, NewStart: 0, Fingerprint: "a", Lines: []wire.DiffLine{
+				{Kind: "del", OldLine: 1, Text: "bye one"},
+				{Kind: "del", OldLine: 2, Text: "bye two"},
+			},
+		}}}},
 	}
 	svc := &fakeService{view: view, files: map[string]wire.File{
-		"a.txt":    {Path: "a.txt", Lines: []wire.FileLine{{N: 1, Text: "a"}}},
-		"b.txt":    {Path: "b.txt", Lines: []wire.FileLine{{N: 1, Text: "b"}}},
-		"gone.txt": {Path: "gone.txt", Lines: []wire.FileLine{{N: 1, Text: "gone"}}},
+		"gone.txt": {Path: "gone.txt", Lines: []wire.FileLine{{N: 1, Text: "bye one"}, {N: 2, Text: "bye two"}}},
 	}}
 	m, err := NewModel(svc, "s", "turn", "", wire.DeliverySend)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Update(KeyMsg{Key: "p"})
-	if m.State.Presentation != "file" {
-		t.Fatal("file presentation not enabled")
+	m.State.Width, m.State.Height = 100, 30
+	m.State.Layout = LayoutNone
+	m.State.Focus = PaneContent
+	frame := Render(m.State)
+	if !strings.Contains(frame, "showing the old side") {
+		t.Fatalf("deleted file did not fall back to the diff:\n%s", frame)
 	}
-	m.Update(KeyMsg{Key: "}"})
-	if m.State.File.Path != "b.txt" || m.State.Presentation != "diff" {
-		t.Fatalf("presentation leaked to b.txt: path=%q presentation=%q", m.State.File.Path, m.State.Presentation)
-	}
-	m.Update(KeyMsg{Key: "{"})
-	if m.State.File.Path != "a.txt" || m.State.Presentation != "file" {
-		t.Fatalf("presentation not remembered for a.txt: path=%q presentation=%q", m.State.File.Path, m.State.Presentation)
-	}
-	m.State.FileCursor = 2
-	if err := m.openPath("gone.txt"); err != nil {
-		t.Fatal(err)
-	}
-	m.Update(KeyMsg{Key: "p"})
-	if m.State.Presentation != "diff" || !strings.Contains(m.State.Message, "deleted file") {
-		t.Fatalf("deleted file presentation: %q msg=%q", m.State.Presentation, m.State.Message)
+	if !strings.Contains(frame, "bye two") {
+		t.Fatalf("deleted file lost its old-side lines:\n%s", frame)
 	}
 }
 
-func TestHunkNavigationInFilePresentationLandsOnHunkFirstLine(t *testing.T) {
+func TestHunkNavigationInNoneLayoutLandsOnHunkFirstLine(t *testing.T) {
 	lines := make([]wire.FileLine, 0, 20)
 	for i := 1; i <= 20; i++ {
 		lines = append(lines, wire.FileLine{N: i, Text: fmt.Sprintf("source-%02d", i)})
@@ -723,15 +712,15 @@ func TestHunkNavigationInFilePresentationLandsOnHunkFirstLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Update(KeyMsg{Key: "p"})
+	m.State.Layout = LayoutNone
 	m.Update(KeyMsg{Key: "J"})
-	if m.State.Presentation != "file" || m.State.HunkCursor != 1 || m.State.LineCursor != 9 {
-		t.Fatalf("hunk nav in file: presentation=%q hunk=%d line=%d", m.State.Presentation, m.State.HunkCursor, m.State.LineCursor)
+	if effectiveLayout(m.State) != LayoutNone || m.State.HunkCursor != 1 || m.State.LineCursor != 9 {
+		t.Fatalf("hunk nav in none layout: effective=%q hunk=%d line=%d", effectiveLayout(m.State), m.State.HunkCursor, m.State.LineCursor)
 	}
 	m.State.Width, m.State.Height = 100, 20
 	frame := Render(m.State)
 	if !strings.Contains(frame, "source-10") {
-		t.Fatalf("hunk first line not visible in full file:\n%s", frame)
+		t.Fatalf("hunk first line not visible in the whole file:\n%s", frame)
 	}
 }
 
@@ -762,32 +751,39 @@ func layoutFixture(t *testing.T) (*fakeService, *Model) {
 	return svc, m
 }
 
-func TestLayoutCyclesUnifiedSplitAutoAndIsShown(t *testing.T) {
+func TestLayoutCyclesStackedSplitNoneAutoAndIsShown(t *testing.T) {
 	_, m := layoutFixture(t)
-	if effectiveLayout(m.State) != "unified" {
-		t.Fatal("default layout is not unified")
+	if effectiveLayout(m.State) != LayoutStacked {
+		t.Fatal("default layout is not stacked")
 	}
 	m.Update(KeyMsg{Key: "v"})
-	if m.State.Layout != "split" || effectiveLayout(m.State) != "split" {
+	if m.State.Layout != LayoutSplit || effectiveLayout(m.State) != LayoutSplit {
 		t.Fatalf("first v: %q", m.State.Layout)
 	}
 	if !strings.Contains(Render(m.State), "layout: split") {
 		t.Fatal("split not shown in the keybind bar")
 	}
 	m.Update(KeyMsg{Key: "v"})
-	if m.State.Layout != "auto" || effectiveLayout(m.State) != "split" {
+	if m.State.Layout != LayoutNone || effectiveLayout(m.State) != LayoutNone {
+		t.Fatalf("second v: %q", m.State.Layout)
+	}
+	if frame := Render(m.State); !strings.Contains(frame, "none (file)") || strings.Contains(frame, "(hunk 1/1)") {
+		t.Fatalf("none layout is not a whole-file view:\n%s", frame)
+	}
+	m.Update(KeyMsg{Key: "v"})
+	if m.State.Layout != LayoutAuto || effectiveLayout(m.State) != LayoutSplit {
 		t.Fatalf("auto at 200 cols should choose split: %q/%q", m.State.Layout, effectiveLayout(m.State))
 	}
 	if !strings.Contains(Render(m.State), "auto (split)") {
 		t.Fatal("auto layout choice missing from the keybind bar")
 	}
 	m.State.Width = 100
-	if effectiveLayout(m.State) != "unified" {
-		t.Fatal("auto did not re-evaluate to unified at 100 cols")
+	if effectiveLayout(m.State) != LayoutStacked {
+		t.Fatal("auto did not re-evaluate to stacked at 100 cols")
 	}
 	m.Update(KeyMsg{Key: "v"})
-	if m.State.Layout != "unified" {
-		t.Fatalf("third v: %q", m.State.Layout)
+	if m.State.Layout != LayoutStacked || effectiveLayout(m.State) != LayoutStacked {
+		t.Fatalf("fourth v: %q", m.State.Layout)
 	}
 }
 

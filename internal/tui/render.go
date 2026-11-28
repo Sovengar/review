@@ -83,6 +83,9 @@ func Render(s State) string {
 	if s.PickerOpen {
 		overlayPicker(s, body, cols, bodyH, t)
 	}
+	if s.ShowCoverage {
+		overlayCoverage(s, body, cols, bodyH, t)
+	}
 
 	lines := make([]string, 0, rows)
 	lines = append(lines, renderTitleBar(s, cols, t))
@@ -207,7 +210,7 @@ func overlayPicker(s State, body []string, cols, bodyH int, t theme) {
 		}
 		lines = append(lines, fmt.Sprintf("%s %s  %s  %s", marker, pickerShort(c.Short), pickerDate(c.Time), subject))
 	}
-	box := paneBoxTitle(lines, w, h, true, "Commits", t)
+	box := paneBoxTitle(lines, w, h, true, "Commit hashes", t)
 	x := maxInt(0, (cols-w)/2)
 	y := maxInt(0, (bodyH-h)/2)
 	for i, line := range box {
@@ -239,6 +242,73 @@ func pickerDate(ts int64) string {
 		return "          "
 	}
 	return time.Unix(ts, 0).UTC().Format("2006-01-02")
+}
+
+// overlayCoverage places the requirement coverage matrix over the body without
+// shrinking the explorer or the diff pane. It is a reading surface, not a modal.
+func overlayCoverage(s State, body []string, cols, bodyH int, t theme) {
+	w := cols - 8
+	if w > 110 {
+		w = 110
+	}
+	if w < 24 {
+		w = 24
+	}
+	h := bodyH - 2
+	if h > 20 {
+		h = 20
+	}
+	if h < 4 {
+		h = 4
+	}
+	if h > bodyH {
+		h = bodyH
+	}
+	lines := coverageLines(s, w-4)
+	box := paneBoxTitle(lines, w, h, false, "Tests", t)
+	x := maxInt(0, (cols-w)/2)
+	y := maxInt(0, (bodyH-h)/2)
+	for i, line := range box {
+		row := y + i
+		if row < 0 || row >= len(body) {
+			continue
+		}
+		left := ansi.Truncate(body[row], x, "")
+		right := ansi.TruncateLeft(body[row], x+ansi.StringWidth(line), "")
+		body[row] = fit(left+line+right, cols)
+	}
+}
+
+func coverageLines(s State, width int) []string {
+	rep := s.Coverage
+	if rep == nil {
+		msg := s.CoverageError
+		if msg == "" {
+			msg = "no coverage loaded: press T"
+		}
+		return []string{fit(" "+msg, width)}
+	}
+	out := []string{fit(fmt.Sprintf(" %d total · %d covered · %d partial · %d missing",
+		rep.Summary.Total, rep.Summary.Covered, rep.Summary.Partial, rep.Summary.Missing), width)}
+	for i, row := range rep.Rows {
+		names := make([]string, 0, len(row.Tests))
+		for _, tc := range row.Tests {
+			names = append(names, tc.Name)
+		}
+		suffix := ""
+		if len(names) > 0 {
+			suffix = " → " + strings.Join(names, ", ")
+		}
+		mark := "✗"
+		switch row.Verdict {
+		case wire.VerdictCovered:
+			mark = "✓"
+		case wire.VerdictPartial:
+			mark = "~"
+		}
+		out = append(out, fit(fmt.Sprintf(" %s %d. %s%s", mark, i+1, row.Text, suffix), width))
+	}
+	return out
 }
 
 func normaliseFrame(lines []string, cols, rows int) string {
@@ -343,13 +413,25 @@ func shortRef(ref string) string {
 }
 
 func layoutSegment(s State) string {
-	if s.Layout == "" {
-		return "unified"
+	if s.Layout == LayoutAuto {
+		return "auto (" + layoutLabel(effectiveLayout(s)) + ")"
 	}
-	if s.Layout == "auto" {
-		return "auto (" + effectiveLayout(s) + ")"
+	return layoutLabel(s.Layout)
+}
+
+// layoutLabel is the footer name of one layout value. none reads as a file
+// view because that is what it shows.
+func layoutLabel(layout string) string {
+	switch layout {
+	case LayoutNone, "file":
+		return "none (file)"
+	case LayoutSplit:
+		return LayoutSplit
+	case LayoutAuto:
+		return LayoutAuto
+	default: // "", stacked and the legacy unified value
+		return LayoutStacked
 	}
-	return s.Layout
 }
 
 func notesSegment(s State) string {
@@ -365,6 +447,14 @@ type keybind struct {
 }
 
 func keybindContextEntries(s State) []keybind {
+	if s.TaskID != "" {
+		entries := keybindContextEntriesNoTests(s)
+		return append(entries, keybind{"T", "tests"})
+	}
+	return keybindContextEntriesNoTests(s)
+}
+
+func keybindContextEntriesNoTests(s State) []keybind {
 	switch {
 	case s.PickerOpen:
 		return []keybind{
@@ -390,7 +480,7 @@ func keybindContextEntries(s State) []keybind {
 	default:
 		return []keybind{
 			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "comment line/hunk"}, {"C", "comment file"},
-			{"[/]", "note"}, {"p", "view"}, {"E", "edit"}, {"x", "del"},
+			{"[/]", "note"}, {"E", "edit"}, {"x", "del"},
 			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"},
 			{"Q", "comments"}, {"i", "info"},
 			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
@@ -405,7 +495,7 @@ func keybindGlobalEntries(s State) []keybind {
 	if s.Editor || s.SearchEditing || s.PickerOpen {
 		return nil
 	}
-	return []keybind{{"t", "commits"}, {"s", "send"}, {"q", "quit"}}
+	return []keybind{{"t", "Commit hashes"}, {"s", "send"}, {"q", "quit"}}
 }
 
 func keybindEntries(s State) []keybind {
@@ -485,7 +575,7 @@ func renderKeybindRow(entries []keybind, t theme) string {
 func keybindTitle(s State) string {
 	switch {
 	case s.PickerOpen:
-		return "Keys · Commits"
+		return "Keys · Commit hashes"
 	case s.Editor:
 		return "Keys · Editor"
 	case s.Focus == PaneFiles:
@@ -712,8 +802,12 @@ func renderFilesPane(s State, w, h int, t theme) []string {
 		if st.status != "" {
 			stats = fmt.Sprintf(" +%d -%d", st.add, st.del)
 		}
+		badge := ""
+		if contract, ok := contractFor(s.View, r.path); ok {
+			badge = apiBadge(contract, t)
+		}
 		line := cursor + indent + t.fg(color).Render(glyph) + " " + t.fg(cText).Render(r.label) +
-			t.fg(cAdd).Render(stats) + t.fg(cDim).Render(marker)
+			badge + t.fg(cAdd).Render(stats) + t.fg(cDim).Render(marker)
 		content = append(content, line)
 	}
 	return paneBoxTitle(content, w, h, s.Focus == PaneFiles, "Explorer", t)
@@ -772,7 +866,8 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	diff, isDiff := findDiff(s.View, s.File.Path)
 	title := "file  " + s.File.Path
 	var lines []contentLine
-	if isDiff && len(diff.Hunks) > 0 && s.Presentation != "file" {
+	fileView := fileLayout(s) && (!isDiff || diff.Status != "deleted")
+	if isDiff && len(diff.Hunks) > 0 && !fileView {
 		title = fileHeaderText(s, diff, t)
 		rule := t.fg(cRule).Render(strings.Repeat("─", maxInt(1, w-4)))
 		lines = append([]contentLine{{text: rule}}, renderDiffLines(s, diff, t, w)...)
@@ -785,6 +880,11 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if isDiff && diff.Status == "deleted" {
 		title = "deleted  " + s.File.Path + t.fg(cDel).Render("  (old side)")
 		lines = append([]contentLine{{text: t.fg(cDel).Render("deleted in this change — showing the old side"), bg: "52"}}, lines...)
+	}
+	if contract, ok := contractFor(s.View, s.File.Path); ok {
+		if detail := apiDetailLines(contract, t); len(detail) > 0 {
+			lines = append(detail, lines...)
+		}
 	}
 	bodyH := innerH
 	if bodyH < 0 {
@@ -1127,20 +1227,25 @@ func searchHighlightLine(t theme, raw string, s State, matches []searchMatch, fi
 }
 
 func effectiveLayout(s State) string {
-	layout := s.Layout
-	if layout == "" || layout == "unified" {
-		return "unified"
-	}
-	if layout == "split" {
-		return "split"
-	}
-	if layout == "auto" {
+	switch s.Layout {
+	case LayoutSplit:
+		return LayoutSplit
+	case LayoutNone, "file":
+		return LayoutNone
+	case LayoutAuto:
 		if s.Width >= 160 {
-			return "split"
+			return LayoutSplit
 		}
-		return "unified"
+		return LayoutStacked
+	default: // "", stacked and the legacy unified value
+		return LayoutStacked
 	}
-	return "unified"
+}
+
+// fileLayout reports whether the content pane shows the whole file instead of
+// the diff. "file" stays accepted as an alias for the v-cycle value none.
+func fileLayout(s State) bool {
+	return s.Layout == LayoutNone || s.Layout == "file"
 }
 
 func renderDiffLines(s State, d wire.FileDiff, t theme, w int) []contentLine {

@@ -66,8 +66,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runComment(args[1:], stdout, stderr)
 	case "bundle":
 		return runBundle(args[1:], stdout, stderr)
+	case "coverage":
+		return runCoverage(args[1:], stdout, stderr)
 	case "diff":
 		return runDiff(args[1:], stdout, stderr)
+	case "api":
+		return runAPI(args[1:], stdout, stderr)
 	case "tui":
 		return runTUI(args[1:], stdout, stderr)
 	case "rpc":
@@ -344,6 +348,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	rev := fs.String("rev", "", "commit revision for the commit scope")
 	from := fs.String("from", "", "oldest revision for the commits scope")
 	to := fs.String("to", "", "newest revision for the commits scope")
+	task := fs.String("task", "", "tsk task id: append its requirement coverage matrix")
 	if err := fs.Parse(args[1:]); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
@@ -355,6 +360,17 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	svc, err := newService(*session)
 	if err != nil {
 		return report(stdout, stderr, nil, err)
+	}
+	if *task != "" {
+		if sp.Kind == review.ScopeCommit || sp.Kind == review.ScopeCommits {
+			return report(stdout, stderr, nil, usage("--task does not support commit scopes"))
+		}
+		cov, err := svc.CoverageTask(sp.Kind, *task, nil)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		b, err := svc.BuildBundleWithCoverage(sp.Kind, &cov)
+		return report(stdout, stderr, b, err)
 	}
 	b, err := svc.BuildBundleScope(sp)
 	return report(stdout, stderr, b, err)
@@ -400,6 +416,30 @@ func runDiff(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// runAPI prints the API contract report for one scope. It never changes the
+// exit code: a breaking change is a review signal, not a gate.
+func runAPI(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("api", stderr)
+	session := addSessionFlag(fs, "")
+	scope := fs.String("scope", "turn", "turn, session or workingtree (workspace alias)")
+	if err := fs.Parse(reorderArgs(args, map[string]bool{
+		"--session": true, "-session": true, "--scope": true, "-scope": true,
+	})); err != nil {
+		writeError(stdout, "usage", err.Error(), "")
+		return 2
+	}
+	*scope = canonicalScope(*scope)
+	svc, err := newService(*session)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	rec, err := svc.APIContracts(*scope)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	return report(stdout, stderr, rec, nil)
+}
+
 func runTUI(args []string, stdout, stderr io.Writer) int {
 	return runTUIEntry(args, stdout, stderr)
 }
@@ -418,6 +458,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	action := fs.String("action", "none", "headless action: send, cancel or none")
 	delivery := fs.String("delivery", wire.DeliverySend, "send, steer or followUp")
 	watch := fs.Bool("watch", false, "reload workingtree scope when the worktree changes")
+	task := fs.String("task", "", "tsk task id: enables the T requirement-coverage overlay")
 	fs.Usage = func() { fmt.Fprint(stderr, tuiHelpText()) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -467,7 +508,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 			return nil
 		}, func(path string, line int) error {
 			return openEditor(svc.Repo.Root, path, line)
-		}, *watch)
+		}, *watch, tui.WithTask(*task))
 		if err != nil {
 			return report(stdout, stderr, nil, err)
 		}
@@ -761,9 +802,15 @@ Usage:
   review file       PATH --at REF [--side new|old]
   review comment    add|list|update|delete ...
   review bundle     build --session S [--scope turn|session|workingtree]
-                    [--rev REV | --from REV --to REV]
+                    [--rev REV | --from REV --to REV] [--task ID]
+  review coverage   --task ID [--scope turn|session|workingtree] [--markdown]
+  review coverage   --issue REF [--title T] [--markdown]
+  review coverage   --spec PATH [--title T] [--markdown]
+  review coverage   --spec PATH --from BASE --to HEAD [--markdown]   (swe range)
+  review coverage   --text-file PATH [--title T] [--markdown]
   review diff       [--scope turn|session|workingtree|commit|commits]  (raw patch)
                     [--session S] [--rev REV | --from REV --to REV]
+  review api        [--scope turn|session|workingtree] [--session S]   (contract)
   review clean      [--session S]
   review rpc        --stdio
   review            [--scope turn|session|workingtree] [--session S] [--handoff FILE]
@@ -784,7 +831,7 @@ The cockpit is the only interactive surface; its handoff file is the Pi contract
 
 Cockpit keys:
   tab            cycle scope turn -> session -> workingtree -> turn
-  t              open the commit picker (enter one commit, space+enter a range)
+  t              open the commit hashes picker (enter one commit, space+enter a range)
   j/k            move down/up (files, content or queue)
   J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
   {/}            previous/next changed file
@@ -793,13 +840,13 @@ Cockpit keys:
   [ / ]          previous/next comment
   enter          open the selected file and focus the diff pane
   a              toggle agent notes (hidden by default)
-  p              toggle the current file between diff and full-file view
-  v              cycle the layout unified -> split -> auto
+  v              cycle the layout stacked -> split -> none (file) -> auto
   c              comment on the line or hunk header under the cursor
   C              comment on the whole file
   e              toggle the explorer pane
   E              open $EDITOR at the current file and line
   Q              toggle the floating comments overlay
+  T              toggle the requirement coverage overlay (needs --task ID)
   x              delete the selected queued comment
   s              send (or print the bundle when there is no handoff file)
   q              cancel

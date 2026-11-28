@@ -9,12 +9,13 @@ import (
 )
 
 type fakeService struct {
-	view    wire.View
-	tree    wire.Tree
-	files   map[string]wire.File
-	added   []review.CommentInput
-	deleted []string
-	calls   []fileCall
+	view     wire.View
+	tree     wire.Tree
+	files    map[string]wire.File
+	added    []review.CommentInput
+	deleted  []string
+	calls    []fileCall
+	coverage wire.CoverageReport
 }
 
 type fileCall struct {
@@ -41,6 +42,13 @@ func (f *fakeService) AddComment(in review.CommentInput) (wire.Comment, error) {
 }
 func (f *fakeService) DeleteComment(id string) error { f.deleted = append(f.deleted, id); return nil }
 func (f *fakeService) MarkSent(ids []string) error   { return nil }
+func (f *fakeService) Coverage(scope, task string) (wire.CoverageReport, error) {
+	rep := f.coverage
+	if rep.TaskID == "" {
+		rep.TaskID = task
+	}
+	return rep, nil
+}
 
 func fixture(t *testing.T) (*fakeService, *Model) {
 	view := wire.View{

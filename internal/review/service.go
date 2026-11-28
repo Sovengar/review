@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"reviewcli.dev/review/internal/anchor"
 	"reviewcli.dev/review/internal/gitx"
@@ -20,6 +21,11 @@ type Service struct {
 	Snapshots *snapshot.Manager
 	Store     *store.Store
 	Session   string
+
+	// apiMu guards apiCache, which memoises the API contract diff by
+	// from|to|path for the lifetime of the process.
+	apiMu    sync.Mutex
+	apiCache map[string]wire.APIContract
 }
 
 func New(repo *gitx.Repo, session string) (*Service, error) {
@@ -27,7 +33,13 @@ func New(repo *gitx.Repo, session string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{Repo: repo, Snapshots: m, Store: store.Open(repo.Root), Session: session}, nil
+	return &Service{
+		Repo:      repo,
+		Snapshots: m,
+		Store:     store.Open(repo.Root),
+		Session:   session,
+		apiCache:  make(map[string]wire.APIContract),
+	}, nil
 }
 
 // WorktreeFingerprint is the tree hash of the current worktree without
@@ -72,12 +84,12 @@ func (s *Service) OpenScopeSpec(sp Scope) (wire.View, error) {
 		return wire.View{}, err
 	}
 	return wire.View{
-		Scope:    sp.Kind,
-		Session:  s.Session,
-		Refs:     refs,
-		Files:    files,
-		Comments: comments,
-		Capabilities: map[string]bool{
+		Scope:        sp.Kind,
+		Session:      s.Session,
+		Refs:         refs,
+		Files:        files,
+		Comments:     comments,
+		APIContracts: s.apiContracts(files, refs), Capabilities: map[string]bool{
 			"tree": true, "file": true, "comment": true, "send": true,
 		},
 	}, nil

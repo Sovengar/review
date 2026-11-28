@@ -26,8 +26,9 @@ inclusive of both endpoints and compares only against first parents, so a merge
 commit contributes the changes its first parent did not already have.
 
 Opening `workingtree` pays one snapshot; an already-open review keeps its ref even
-if the worktree moves. `workspace` is accepted as an alias everywhere a scope is
-accepted; the internal snapshot kind stays `workspace`. See
+if the worktree moves. `workspace` is only a legacy alias for `workingtree`,
+accepted everywhere a scope is accepted; the internal snapshot kind stays
+`workspace`. Prefer `workingtree` in new scripts. See
 [ADR 0001](docs/adr/0001-snapshot-refs-as-review-source-of-truth.md) for the
 discarded alternatives and the temp-index invariant.
 
@@ -56,7 +57,11 @@ review tree       --at REF
 review file       PATH --at REF [--side new|old]
 review comment    add|list|update|delete ...
 review bundle     build --session S [--scope turn|session|workingtree]
-                  [--rev REV | --from REV --to REV]
+                  [--rev REV | --from REV --to REV] [--task ID]
+review coverage   --task ID [--scope turn|session|workingtree] [--markdown]
+review coverage   --issue REF [--title T] [--markdown]
+review coverage   --spec PATH [--title T] [--markdown]
+review coverage   --text-file PATH [--title T] [--coverprofile FILE] [--markdown]
 review diff       [--scope turn|session|workingtree|commit|commits]
                   [--rev REV | --from REV --to REV] [--session S]
 review clean      [--session S]
@@ -77,7 +82,7 @@ resolved `from`/`to` object ids. An unknown revision, a missing `--rev`, or a
 
 With no scope, `review` and `review tui` open `workingtree`. A standalone review
 uses the local session id `default`; Pi always passes `--session` and `--scope`
-explicitly. `workspace` remains an alias for `workingtree`.
+explicitly. `workspace` remains a deprecated alias for `workingtree`.
 
 Records carry an envelope `{v,type,id,ts}` plus their payload. Fields are
 append-only: unknown fields are ignored and preserved, and a breaking change
@@ -123,16 +128,49 @@ The TUI is a pure projection of one `State` struct. It performs no git invocatio
 and no store mutation logic; tree, file, comment, bundle and handoff operations go
 through the `review` service.
 
-Keys: `tab` focus · `j`/`k` move · `enter` open · `c` comment · `x` delete ·
-`t` commit picker · `s` send · `q`/`esc` cancel.
+Keys: `tab` scope · `t` commit hashes picker · `j`/`k` move · `J`/`K` hunk ·
+`{`/`}` file · `g`/`G` first/last line · `/` search · `[`/`]` comment ·
+`enter` open · `a` agent notes · `v` layout (stacked/split/none/auto) ·
+`c` line comment · `C` file comment · `e` explorer · `E` $EDITOR ·
+`Q` comments overlay · `T` requirement tests overlay · `x` delete ·
+`s` send · `q`/`esc` cancel. `review --help` prints the same table.
 
-The commit picker (`t`) lists the repository commits newest first with short
+The commit hashes picker (`t`) lists the repository commits newest first with short
 hash, date and subject. `enter` reviews one commit. `space` marks a range
 endpoint, then `enter` reviews the inclusive range between the mark and the
 cursor. `esc` closes the picker without changing scope. The title shows the
 scope and the short commit ids. Comments anchor and reanchor against the `to`
 commit, so the usual comment, queue, send and bundle flow keeps working.
 
+Agent notes are comments with `--author agent`. They stay hidden until you
+press `a`, and a reply (`review comment add --parent <id>`) renders indented
+under the comment it answers. Both travel into the bundle: replies grouped under
+their root, agent notes in their own section.
+
+`review tui --task <id>` enables the `T` overlay: one row per ACCEPTANCE
+CRITERIA bullet of the tsk task, each with its verdict and the tests that pin
+it. It floats over the diff and never shrinks it.
+
+The requirement source is any of: `--task <id>` (tsk), `--issue <ref>` (GitHub via
+`gh`, GitLab via `glab`, or any tracker through `cmd:<command>`), `--spec <path>`
+for a swe-workflow spec, or `--text-file <path>` for a pasted body (`-` reads
+stdin).
+
+`--spec` accepts a `behavior.feature` (one row per `Scenario` / `Scenario
+Outline`, its steps kept as the row detail), a planning directory (where
+`behavior.feature` wins over `plan.md`), or a markdown plan (bullets under
+`ACCEPTANCE CRITERIA`, else every bullet). Supported issue
+forms: `gh:123`, `gh:owner/repo#123`, `github:123`, a GitHub issue URL,
+`glab:123`, `group/project#123`, a GitLab issue URL, and
+`cmd:glab issue view 4 -F json`. The command must print markdown; the parser
+only reads the ACCEPTANCE CRITERIA bullets.
+
+`review coverage --task <id>`
+prints the same matrix as JSON, and `review bundle build --task <id>` appends it
+to the bundle markdown. This is semantic coverage: a verdict says whether a test
+names and asserts the criterion; `--coverprofile` adds a line-coverage number as
+a clearly separate signal. The pairing is heuristic (shared words and changed
+identifiers) and needs no model call.
 Binary files and files above 1 MiB are listed with their kind and shown as a
 one-line message; they are never commentable.
 

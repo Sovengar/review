@@ -78,12 +78,12 @@ type WatchService interface {
 
 // RunWithEditorWatch behaves like RunWithEditor and, when watch is true,
 // reloads the workingtree scope after the worktree settles.
-func RunWithEditorWatch(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool) error {
-	return run(svc, session, scope, handoffPath, delivery, finish, editor, watch)
+func RunWithEditorWatch(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
+	return run(svc, session, scope, handoffPath, delivery, finish, editor, watch, opts...)
 }
 
-func run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool) error {
-	m, err := NewModelScope(svc, session, scope, handoffPath, delivery)
+func run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
+	m, err := NewModelScope(svc, session, scope, handoffPath, delivery, opts...)
 	if err != nil {
 		return err
 	}

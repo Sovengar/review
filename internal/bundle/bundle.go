@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"reviewcli.dev/review/internal/coverage"
 	"reviewcli.dev/review/internal/wire"
 )
 
@@ -46,10 +47,15 @@ func sortComments(comments []wire.Comment) {
 	})
 }
 
-func Build(scope string, refs wire.Refs, comments []wire.Comment) wire.Bundle {
+func Build(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract) wire.Bundle {
+	return BuildWithCoverage(scope, refs, comments, contracts, nil)
+}
+
+// BuildWithCoverage appends the semantic requirement coverage matrix.
+func BuildWithCoverage(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, cov *wire.CoverageReport) wire.Bundle {
 	comments = append([]wire.Comment(nil), comments...)
 	sortComments(comments)
-	md := Markdown(scope, refs, comments)
+	md := MarkdownWithCoverage(scope, refs, comments, contracts, cov)
 	sum := sha256.Sum256([]byte(scope + "\x00" + refs.From + "\x00" + refs.To + "\x00" + md))
 	if comments == nil {
 		comments = []wire.Comment{}
@@ -70,15 +76,33 @@ func authorOf(c wire.Comment) string {
 	return c.Author
 }
 
-func Markdown(scope string, refs wire.Refs, comments []wire.Comment) string {
+func Markdown(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract) string {
+	return MarkdownWithCoverage(scope, refs, comments, contracts, nil)
+}
+
+// MarkdownWithCoverage renders the bundle and, when given, the requirement
+// coverage matrix.
+func MarkdownWithCoverage(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, cov *wire.CoverageReport) string {
+	body := commentsMarkdown(scope, refs, comments, contracts, cov != nil)
+	if cov != nil {
+		body = strings.TrimRight(body, "\n") + "\n\n" + coverage.Markdown(*cov)
+	}
+	return body
+}
+
+func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, keepOpen bool) string {
 	comments = append([]wire.Comment(nil), comments...)
 	sortComments(comments)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Review bundle: %s\n\n", scope)
 	fmt.Fprintf(&b, "Refs: `%s` → `%s`\n\n", refs.From, refs.To)
+	writeAPIContract(&b, contracts)
 	if len(comments) == 0 {
 		b.WriteString("No comments.\n")
-		return b.String()
+		if !keepOpen {
+			return b.String()
+		}
+		return b.String() + "\n"
 	}
 
 	byID := make(map[string]wire.Comment, len(comments))
@@ -192,6 +216,34 @@ func Markdown(scope string, refs wire.Refs, comments []wire.Comment) string {
 		writeRoots(agentRoots)
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n"
+}
+
+// writeAPIContract appends the API contract section. It stays silent when the
+// change carries no spec, so an ordinary review is byte-identical to before.
+func writeAPIContract(b *strings.Builder, contracts []wire.APIContract) {
+	if len(contracts) == 0 {
+		return
+	}
+	contracts = append([]wire.APIContract(nil), contracts...)
+	sort.SliceStable(contracts, func(i, j int) bool { return contracts[i].Path < contracts[j].Path })
+	b.WriteString("## API contract\n\n")
+	for _, c := range contracts {
+		if c.Err != "" {
+			fmt.Fprintf(b, "`%s` — could not compare: %s\n\n", c.Path, c.Err)
+			continue
+		}
+		fmt.Fprintf(b, "`%s` — %d breaking, %d non-breaking\n\n", c.Path, len(c.Breaking), len(c.NonBreaking))
+		for _, ch := range c.Breaking {
+			fmt.Fprintf(b, "- **breaking** `%s` %s", ch.ID, ch.Text)
+			if ch.Pointer != "" {
+				fmt.Fprintf(b, " (`%s`)", ch.Pointer)
+			}
+			b.WriteString("\n")
+		}
+		if len(c.Breaking) > 0 {
+			b.WriteString("\n")
+		}
+	}
 }
 
 func minInt(a, b int) int {

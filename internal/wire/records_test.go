@@ -2,6 +2,7 @@ package wire
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -69,5 +70,52 @@ func TestDecodeAsTypedRecord(t *testing.T) {
 	}
 	if f.Path != "a.go" || len(f.Lines) != 1 || f.Lines[0].Text != "package a" {
 		t.Fatalf("bad decoded file: %+v", f)
+	}
+}
+
+func TestAPIContractRoundTripsAndEmptyViewOmits(t *testing.T) {
+	view := View{Scope: "turn", Refs: Refs{From: "a", To: "b"}}
+	raw, err := Encode(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "apiContracts") {
+		t.Fatalf("empty contracts must be omitted: %s", raw)
+	}
+	view.APIContracts = []APIContract{{
+		Path:        "api/openapi.yaml",
+		Breaking:    []APIChange{{Kind: APIKindBreaking, ID: "api-path-removed", Text: "removed", Path: "/pets", Method: "get", Pointer: "/paths/~1pets/get"}},
+		NonBreaking: []APIChange{},
+	}}
+	raw, err = Encode(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got View
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.APIContracts) != 1 || got.APIContracts[0].Path != "api/openapi.yaml" {
+		t.Fatalf("contract lost: %+v", got.APIContracts)
+	}
+	if got.APIContracts[0].Breaking[0].Pointer != "/paths/~1pets/get" {
+		t.Fatalf("pointer lost: %+v", got.APIContracts[0].Breaking[0])
+	}
+}
+
+func TestAPIReportEnvelope(t *testing.T) {
+	raw, err := Encode(APIReport{Scope: "turn", Refs: Refs{From: "a", To: "b"}, Contracts: []APIContract{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["type"] != "api" || got["scope"] != "turn" {
+		t.Fatalf("bad api report: %v", got)
+	}
+	if _, ok := got["contracts"].([]any); !ok {
+		t.Fatalf("contracts must be a list, got %v", got["contracts"])
 	}
 }

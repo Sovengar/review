@@ -51,9 +51,14 @@ type State struct {
 	HiddenContent bool
 	HiddenQueue   bool
 	InfoLine      bool
-	Presentation  string
 	Layout        string
 	AgentNotes    bool
+
+	// TaskID is the tsk task whose requirements the Tests overlay maps.
+	TaskID        string
+	Coverage      *wire.CoverageReport
+	CoverageError string
+	ShowCoverage  bool
 
 	SearchEditing bool
 	SearchActive  bool
@@ -85,6 +90,7 @@ type Service interface {
 	AddComment(in review.CommentInput) (wire.Comment, error)
 	DeleteComment(id string) error
 	MarkSent(ids []string) error
+	Coverage(scope, task string) (wire.CoverageReport, error)
 }
 
 // ScopeOpener is the optional capability to open a parameterised scope. A
@@ -114,16 +120,21 @@ type Model struct {
 	commentScope     string
 	commentNav       bool
 	searchSaved      searchCursor
-	presentations    map[string]string
 	scope            review.Scope
 }
 
-func NewModel(svc Service, session, scope, handoffPath, delivery string) (*Model, error) {
-	return NewModelScope(svc, session, review.ScopeOf(scope), handoffPath, delivery)
+// Option customises a Model without growing the positional signature.
+type Option func(*Model)
+
+// WithTask names the tsk task behind the requirement coverage overlay.
+func WithTask(id string) Option { return func(m *Model) { m.State.TaskID = id } }
+
+func NewModel(svc Service, session, scope, handoffPath, delivery string, opts ...Option) (*Model, error) {
+	return NewModelScope(svc, session, review.ScopeOf(scope), handoffPath, delivery, opts...)
 }
 
 // NewModelScope opens a parameterised scope (commit or commits included).
-func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, delivery string) (*Model, error) {
+func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, delivery string, opts ...Option) (*Model, error) {
 	view, err := openScope(svc, sp)
 	if err != nil {
 		return nil, err
@@ -134,12 +145,11 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 		return nil, err
 	}
 	m := &Model{
-		Service:       svc,
-		HandoffPath:   handoffPath,
-		Delivery:      delivery,
-		cache:         make(map[string]wire.File),
-		presentations: make(map[string]string),
-		scope:         sp,
+		Service:     svc,
+		HandoffPath: handoffPath,
+		Delivery:    delivery,
+		cache:       make(map[string]wire.File),
+		scope:       sp,
 		State: State{
 			Scope:       sp.Kind,
 			Session:     session,
@@ -153,6 +163,9 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 			ScopeFrom:   sp.From,
 			ScopeTo:     sp.To,
 		},
+	}
+	for _, opt := range opts {
+		opt(m)
 	}
 	if len(view.Files) > 0 {
 		_ = m.openPath(view.Files[0].Path)
@@ -234,10 +247,10 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.toggleExplorer()
 	case "Q":
 		m.toggleComments()
+	case "T":
+		m.toggleCoverage()
 	case "i":
 		m.State.InfoLine = !m.State.InfoLine
-	case "p":
-		m.togglePresentation()
 	case "v":
 		m.cycleLayout()
 	case "a":
@@ -315,47 +328,30 @@ func (m *Model) Update(msg KeyMsg) bool {
 	return false
 }
 
+// The four values the v key cycles through. LayoutNone drops the diff and
+// shows the whole file at the to ref; a deleted file keeps the diff because
+// only its old side exists.
+const (
+	LayoutStacked = "stacked"
+	LayoutSplit   = "split"
+	LayoutNone    = "none"
+	LayoutAuto    = "auto"
+)
+
+// cycleLayout moves stacked -> split -> none -> auto -> stacked. The layout is
+// global to the run: it survives a file and a scope switch.
 func (m *Model) cycleLayout() {
 	switch m.State.Layout {
-	case "", "unified":
-		m.State.Layout = "split"
-	case "split":
-		m.State.Layout = "auto"
-	default:
-		m.State.Layout = "unified"
+	case LayoutSplit:
+		m.State.Layout = LayoutNone
+	case LayoutNone:
+		m.State.Layout = LayoutAuto
+	case LayoutAuto:
+		m.State.Layout = LayoutStacked
+	default: // "", stacked, and the legacy unified value
+		m.State.Layout = LayoutSplit
 	}
-	m.State.Message = "layout: " + m.State.Layout
-}
-
-func (m *Model) presentationFor(path string) string {
-	if p := m.presentations[path]; p != "" {
-		return p
-	}
-	return "diff"
-}
-
-func (m *Model) togglePresentation() {
-	if m.State.File.Path == "" {
-		m.State.Message = "open a file first"
-		return
-	}
-	d, ok := findDiff(m.State.View, m.State.File.Path)
-	if !ok {
-		m.State.Message = "open a file first"
-		return
-	}
-	if d.Status == "deleted" {
-		m.State.Message = "deleted file only offers diff presentation"
-		return
-	}
-	next := "file"
-	if m.State.Presentation == "file" {
-		next = "diff"
-	}
-	m.presentations[m.State.File.Path] = next
-	m.State.Presentation = next
-	m.State.CursorHeader = false
-	m.State.Message = "presentation: " + next
+	m.State.Message = "layout: " + layoutLabel(m.State.Layout)
 }
 
 func (m *Model) switchScope(sp review.Scope) {
@@ -395,8 +391,6 @@ func (m *Model) switchScope(sp review.Scope) {
 	m.State.SearchQuery = ""
 	m.State.SearchInput = ""
 	m.State.SearchIndex = 0
-	m.presentations = make(map[string]string)
-	m.State.Presentation = "diff"
 	if len(view.Files) == 0 {
 		m.State.File = wire.File{}
 		return
@@ -524,6 +518,30 @@ func (m *Model) toggleExplorer() {
 	m.State.HiddenFiles = true
 	m.State.HiddenContent = false
 	m.State.Focus = PaneContent
+}
+
+// toggleCoverage shows or hides the requirement coverage overlay. It loads the
+// matrix on first use and never takes the diff pane away.
+func (m *Model) toggleCoverage() {
+	if m.State.ShowCoverage {
+		m.State.ShowCoverage = false
+		return
+	}
+	m.State.ShowCoverage = true
+	if m.State.Coverage != nil {
+		return
+	}
+	if m.State.TaskID == "" {
+		m.State.CoverageError = "no task: start review with --task <id>"
+		return
+	}
+	rep, err := m.Service.Coverage(m.State.Scope, m.State.TaskID)
+	if err != nil {
+		m.State.CoverageError = err.Error()
+		return
+	}
+	m.State.Coverage = &rep
+	m.State.CoverageError = ""
 }
 
 func (m *Model) toggleComments() {
@@ -1026,7 +1044,6 @@ func (m *Model) openPath(path string) error {
 	m.State.LoadError = ""
 	if cached, ok := m.cache[key]; ok {
 		m.State.File = cached
-		m.State.Presentation = m.presentationFor(path)
 		m.State.LineCursor = 0
 		m.State.CursorHeader = false
 		m.State.Message = ""
@@ -1039,7 +1056,6 @@ func (m *Model) openPath(path string) error {
 	m.State.File = file
 	m.State.File.Side = side
 	m.cache[key] = file
-	m.State.Presentation = m.presentationFor(path)
 	m.State.LineCursor = 0
 	m.State.CursorHeader = false
 	if file.Binary {

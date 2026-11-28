@@ -51,7 +51,7 @@ func TestPickerOpensListsAndClosesWithoutChangingScope(t *testing.T) {
 		t.Fatal("picker did not open")
 	}
 	out := Render(m.State)
-	for _, want := range []string{"Commits", "newest change", "oldest change", "1111111"} {
+	for _, want := range []string{"Commit hashes", "newest change", "oldest change", "1111111"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("picker missing %q:\n%s", want, out)
 		}

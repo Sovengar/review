@@ -78,7 +78,7 @@ func (s *Service) readAt(ref, path string) ([]byte, error) {
 // APIContracts is the headless contract report for one scope. It never fails
 // on a bad spec: a bad spec is one error entry, not a failed review.
 func (s *Service) APIContracts(scope string) (wire.APIReport, error) {
-	refs, err := s.Snapshots.ResolveScope(scope)
+	refs, err := s.Snapshots.ResolveScopeSpec(s.withTurnStart(ScopeOf(scope)))
 	if err != nil {
 		return wire.APIReport{}, err
 	}

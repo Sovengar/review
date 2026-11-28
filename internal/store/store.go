@@ -91,15 +91,69 @@ func atomicWrite(name string, data []byte) error {
 	return os.Rename(tmp, name)
 }
 
+// SessionMeta is the per-session state kept next to the git refs. TurnStart is
+// the ref that opened the current turn: turn scope diffs it against the newest
+// snapshot, so a mid-turn snapshot can never split one turn into two.
+type SessionMeta struct {
+	Session   string `json:"session"`
+	UpdatedAt string `json:"updatedAt"`
+	TurnStart string `json:"turnStart,omitempty"`
+}
+
+// SaveSession refreshes the session record and keeps every existing field.
 func (s *Store) SaveSession(session string) error {
 	return s.withLock(true, func() error {
-		dir := s.path("sessions", session)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		data, _ := json.MarshalIndent(map[string]any{"session": session, "updatedAt": time.Now().UTC().Format(time.RFC3339Nano)}, "", "  ")
-		return atomicWrite(filepath.Join(dir, "session.json"), append(data, '\n'))
+		meta := s.readSessionLocked(session)
+		meta.Session = session
+		meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return s.writeSessionLocked(meta)
 	})
+}
+
+// SaveTurnStart records the ref that opened the current turn.
+func (s *Store) SaveTurnStart(session, ref string) error {
+	return s.withLock(true, func() error {
+		meta := s.readSessionLocked(session)
+		meta.Session = session
+		meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		meta.TurnStart = ref
+		return s.writeSessionLocked(meta)
+	})
+}
+
+// TurnStart returns the recorded turn boundary, or "" when the session has
+// none (an older session, or no agent turn has started yet).
+func (s *Store) TurnStart(session string) string {
+	var meta SessionMeta
+	_ = s.withLock(false, func() error {
+		meta = s.readSessionLocked(session)
+		return nil
+	})
+	return meta.TurnStart
+}
+
+// readSessionLocked never fails: a missing or corrupt record is an empty one.
+// The turn boundary is a hint, never a source of truth that can block a review.
+func (s *Store) readSessionLocked(session string) SessionMeta {
+	var meta SessionMeta
+	data, err := os.ReadFile(s.path("sessions", session, "session.json"))
+	if err != nil {
+		return meta
+	}
+	_ = json.Unmarshal(data, &meta)
+	return meta
+}
+
+func (s *Store) writeSessionLocked(meta SessionMeta) error {
+	dir := s.path("sessions", meta.Session)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicWrite(filepath.Join(dir, "session.json"), append(data, '\n'))
 }
 
 func (s *Store) SaveTurn(session string, n int, rec wire.Snapshot) error {

@@ -39,6 +39,10 @@ type Scope struct {
 	Rev  string // commit scope: the single commit to review
 	From string // commits scope: oldest endpoint (inclusive)
 	To   string // commits scope: newest endpoint (inclusive)
+	// TurnStart is the ref that opened the current turn. Turn scope diffs it
+	// against the newest snapshot; empty falls back to the newest two, which is
+	// the pre-boundary behaviour. The service fills it from session state.
+	TurnStart string
 }
 
 // String returns the scope kind, which is also the public wire value.
@@ -296,6 +300,15 @@ func (m *Manager) ResolveScopeSpec(sp Scope) (wire.Refs, error) {
 			return wire.Refs{}, errors.New("no turn snapshots")
 		}
 		to := turns[len(turns)-1]
+		// A recorded turn boundary wins over the newest pair: a snapshot taken
+		// inside the turn (ctrl+g, /review) must not cut the turn in half, and a
+		// turn that changed nothing must read as empty instead of replaying the
+		// previous one.
+		for _, turn := range turns {
+			if sp.TurnStart != "" && turn.Ref == sp.TurnStart {
+				return wire.Refs{From: turn.Ref, To: to.Ref}, nil
+			}
+		}
 		from := gitx.EmptyTree
 		if len(turns) > 1 {
 			from = turns[len(turns)-2].Ref

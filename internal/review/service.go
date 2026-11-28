@@ -71,7 +71,7 @@ func (s *Service) OpenScope(scope string) (wire.View, error) {
 
 // OpenScopeSpec resolves a parameterised scope and projects it as one view.
 func (s *Service) OpenScopeSpec(sp Scope) (wire.View, error) {
-	refs, err := s.Snapshots.ResolveScopeSpec(sp)
+	refs, err := s.Snapshots.ResolveScopeSpec(s.withTurnStart(sp))
 	if err != nil {
 		return wire.View{}, err
 	}
@@ -296,9 +296,19 @@ func (s *Service) RawDiff(scope string) (string, error) {
 	return s.RawDiffScope(ScopeOf(scope))
 }
 
+// withTurnStart fills the current turn boundary from session state. It is the
+// single reader of that state, so the TUI, the raw diff, the bundle, the API
+// report and coverage all resolve the same turn.
+func (s *Service) withTurnStart(sp Scope) Scope {
+	if sp.Kind == snapshot.ScopeTurn && sp.TurnStart == "" {
+		sp.TurnStart = s.Store.TurnStart(s.Session)
+	}
+	return sp
+}
+
 // RawDiffScope resolves a parameterised scope and returns its unified patch.
 func (s *Service) RawDiffScope(sp Scope) (string, error) {
-	refs, err := s.Snapshots.ResolveScopeSpec(sp)
+	refs, err := s.Snapshots.ResolveScopeSpec(s.withTurnStart(sp))
 	if err != nil {
 		return "", err
 	}

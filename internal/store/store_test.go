@@ -38,6 +38,25 @@ func TestCommentCRUDAndEmptyBodyRejected(t *testing.T) {
 	}
 }
 
+func TestSessionTurnStartSurvivesSessionRefresh(t *testing.T) {
+	s := Open(t.TempDir())
+	if got := s.TurnStart("s"); got != "" {
+		t.Fatalf("turn start = %q, want empty", got)
+	}
+	if err := s.SaveTurnStart("s", "refs/review/s/t000001"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.TurnStart("s"); got != "refs/review/s/t000001" {
+		t.Fatalf("turn start = %q", got)
+	}
+	if err := s.SaveSession("s"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.TurnStart("s"); got != "refs/review/s/t000001" {
+		t.Fatalf("turn start after refresh = %q", got)
+	}
+}
+
 func TestConcurrentSavesAreNotCorrupt(t *testing.T) {
 	s := Open(t.TempDir())
 	var wg sync.WaitGroup

@@ -162,3 +162,41 @@ func TestResolveWorkspaceOnUnbornHead(t *testing.T) {
 		t.Fatalf("unborn workingtree refs=%+v", refs)
 	}
 }
+
+func TestResolveTurnScopeHonorsTurnStart(t *testing.T) {
+	dir := newRepo(t)
+	m, _ := New(repo(t, dir), "s")
+	t1, err := m.CaptureTurn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o644)
+	t2, err := m.CaptureTurn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := m.ResolveScopeSpec(Scope{Kind: ScopeTurn, TurnStart: t1.Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs.From != t1.Ref || refs.To != t2.Ref {
+		t.Fatalf("boundary refs=%+v", refs)
+	}
+	// A boundary that no longer exists falls back to the newest pair.
+	refs, err = m.ResolveScopeSpec(Scope{Kind: ScopeTurn, TurnStart: "refs/review/s/t000099"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs.From != t1.Ref || refs.To != t2.Ref {
+		t.Fatalf("fallback refs=%+v", refs)
+	}
+	// A boundary at the newest snapshot is an empty diff, not a replay of the
+	// previous turn.
+	refs, err = m.ResolveScopeSpec(Scope{Kind: ScopeTurn, TurnStart: t2.Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs.From != t2.Ref || refs.To != t2.Ref {
+		t.Fatalf("empty-turn refs=%+v", refs)
+	}
+}

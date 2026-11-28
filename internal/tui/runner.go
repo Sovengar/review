@@ -76,6 +76,13 @@ type WatchService interface {
 	WorktreeFingerprint() (string, error)
 }
 
+// ScopeWatcher is the optional capability behind the live turn and session
+// scopes. ScopeToken must be cheap and must never create a snapshot: the
+// cockpit polls it, and a changed token means a new snapshot or turn boundary.
+type ScopeWatcher interface {
+	ScopeToken(sp review.Scope) string
+}
+
 // RunWithEditorWatch behaves like RunWithEditor and, when watch is true,
 // reloads the workingtree scope after the worktree settles.
 func RunWithEditorWatch(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
@@ -131,8 +138,17 @@ func run(svc Service, session string, scope review.Scope, handoffPath, delivery 
 
 	var watchCh <-chan time.Time
 	var watchTicker *time.Ticker
+	var scopeCh <-chan time.Time
+	var scopeTicker *time.Ticker
 	var lastFingerprint string
 	var settleAt time.Time
+	// Turn and session scopes follow the agent without --watch: their refs are
+	// immutable once written, so a poll only compares ref names.
+	if _, ok := svc.(ScopeWatcher); ok {
+		scopeTicker = time.NewTicker(500 * time.Millisecond)
+		defer scopeTicker.Stop()
+		scopeCh = scopeTicker.C
+	}
 	if watch {
 		ws, ok := svc.(WatchService)
 		if !ok {
@@ -219,6 +235,12 @@ func run(svc Service, session string, scope review.Scope, handoffPath, delivery 
 			}
 			// An incomplete CSI/SS3 sequence is consumed and ignored.
 			decoder.reset()
+		case <-scopeCh:
+			// The model owns the live decision: it knows which kind it fell
+			// back from and whether a snapshot really moved the scope.
+			if m.Follow() {
+				draw()
+			}
 		case <-watchCh:
 			if m.State.Editor || m.State.SearchEditing {
 				continue

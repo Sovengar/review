@@ -807,6 +807,7 @@ Options:
   --handoff   write the handoff JSON atomically instead of printing markdown
   --delivery  send | steer | followUp (default send)
   --watch     reload workingtree scope when the worktree changes (debounced)
+              (turn and session scopes follow new snapshots on their own)
   --keep-open keep the cockpit open after send (side-pane mode: the handoff
               is delivered by a file poller, not by the exit code)
 

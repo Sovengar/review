@@ -19,6 +19,7 @@ import (
 	"reviewcli.dev/review/internal/review"
 	"reviewcli.dev/review/internal/rpc"
 	"reviewcli.dev/review/internal/snapshot"
+	"reviewcli.dev/review/internal/store"
 	"reviewcli.dev/review/internal/tui"
 	"reviewcli.dev/review/internal/wire"
 )
@@ -114,11 +115,15 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("snapshot", stderr)
 	session := addSessionFlag(fs, "default")
 	kind := fs.String("kind", "turn", "turn or workingtree (workspace alias)")
+	turnStart := fs.Bool("turn-start", false, "mark the snapshot as the start of the current turn")
 	if err := fs.Parse(args); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
 	*kind = canonicalScope(*kind)
+	if *turnStart && *kind != snapshot.ScopeTurn {
+		return report(stdout, stderr, nil, usage("--turn-start only applies to the turn kind"))
+	}
 	repo, err := openRepo()
 	if err != nil {
 		return report(stdout, stderr, nil, err)
@@ -128,7 +133,18 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 		return report(stdout, stderr, nil, err)
 	}
 	snap, err := m.Capture(*kind)
-	return report(stdout, stderr, snap, err)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	if *turnStart {
+		// The turn boundary is a pointer, not a snapshot: record the current
+		// snapshot even when the capture itself was skipped, so an unchanged
+		// turn resolves to an empty diff instead of the previous one.
+		if err := store.Open(repo.Root).SaveTurnStart(*session, snap.Ref); err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+	}
+	return report(stdout, stderr, snap, nil)
 }
 
 func hasFlag(args []string, names ...string) bool {
@@ -804,7 +820,8 @@ func helpText() string {
 
 Usage:
   review version
-  review snapshot   [--session S] [--kind turn|workingtree]  (workspace alias)
+  review snapshot   [--session S] [--kind turn|workingtree] [--turn-start]
+                    (workspace alias)
   review scope      <turn|session|workingtree> [--session S]
   review scope      commit --rev REV [--session S]
   review scope      commits --from REV --to REV [--session S]
@@ -827,7 +844,7 @@ Usage:
   review tui        same flags as review; --help shows the short form
 
 Scopes:
-  turn        previous turn snapshot -> current turn snapshot
+  turn        the snapshot that opened this turn -> the newest snapshot
   session     first turn snapshot -> current turn snapshot
   workingtree HEAD -> a workingtree snapshot captured when the scope opens
   commit      first parent of REV -> REV (root commits diff against the empty tree)

@@ -13,7 +13,7 @@ a valid side of a diff. Every scope resolves to one or two immutable refs:
 
 | Scope | Diff |
 | --- | --- |
-| `turn` | previous turn snapshot → current turn snapshot |
+| `turn` | the snapshot that opened this turn → the newest snapshot |
 | `session` | first turn snapshot → current turn snapshot |
 | `workingtree` | `HEAD` → a workingtree snapshot captured when the scope opens |
 | `commit` | first parent of the commit → the commit (`--rev`) |
@@ -49,7 +49,7 @@ Diagnostics go to stderr. Exit codes: `0` ok, `1` error, `2` usage.
 
 ```sh
 review version
-review snapshot   [--session S] [--kind turn|workingtree]
+review snapshot   [--session S] [--kind turn|workingtree] [--turn-start]
 review scope      <turn|session|workingtree> [--session S]
 review scope      commit --rev REV [--session S]
 review scope      commits --from REV --to REV [--session S]
@@ -210,7 +210,9 @@ still accepted as an alias). Optional `steer` / `followUp` select the Pi
 delivery mode. The binary is `$REVIEW_BIN`, falling back to
 `review` on `PATH`.
 
-The extension snapshots on `agent_start` and `agent_settled`, suspends Pi's TUI
+The extension records the turn boundary on `agent_start` (`snapshot
+--turn-start`) and snapshots on `agent_settled`, so `turn` is the work of the
+current turn even when that turn changed nothing. It suspends Pi's TUI
 with `tui.stop()` while the cockpit runs, restores it with `tui.start()`, and
 re-derives the session id from Pi's session file on every hook.
 

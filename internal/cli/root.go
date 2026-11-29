@@ -116,13 +116,17 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	session := addSessionFlag(fs, "default")
 	kind := fs.String("kind", "turn", "turn or workingtree (workspace alias)")
 	turnStart := fs.Bool("turn-start", false, "mark the snapshot as the start of the current turn")
+	turnEnd := fs.Bool("turn-end", false, "mark the current turn as settled")
 	if err := fs.Parse(args); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
 	*kind = canonicalScope(*kind)
-	if *turnStart && *kind != snapshot.ScopeTurn {
-		return report(stdout, stderr, nil, usage("--turn-start only applies to the turn kind"))
+	if *turnStart && *turnEnd {
+		return report(stdout, stderr, nil, usage("--turn-start and --turn-end are exclusive"))
+	}
+	if (*turnStart || *turnEnd) && *kind != snapshot.ScopeTurn {
+		return report(stdout, stderr, nil, usage("--turn-start/--turn-end only apply to the turn kind"))
 	}
 	repo, err := openRepo()
 	if err != nil {
@@ -136,11 +140,18 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return report(stdout, stderr, nil, err)
 	}
-	if *turnStart {
+	if *turnStart || *turnEnd {
 		// The turn boundary is a pointer, not a snapshot: record the current
 		// snapshot even when the capture itself was skipped, so an unchanged
 		// turn resolves to an empty diff instead of the previous one.
-		if err := store.Open(repo.Root).SaveTurnStart(*session, snap.Ref); err != nil {
+		st := store.Open(repo.Root)
+		var err error
+		if *turnStart {
+			err = st.SaveTurnStart(*session, snap.Ref)
+		} else {
+			err = st.SaveTurnEnd(*session)
+		}
+		if err != nil {
 			return report(stdout, stderr, nil, err)
 		}
 	}
@@ -817,45 +828,52 @@ commit, space marks a range endpoint and enter reviews the inclusive range.
 }
 
 func helpText() string {
-	return `review — review agent-authored changes
+	return `review - review agent-authored changes
 
-Usage:
+Queries (read-only, safe to pipe):
+  review [turn|session|workingtree] [--session S] [--handoff FILE]        cockpit
+  review commit REV [flags]                                              cockpit on one commit
+  review commits FROM TO [flags]                                         cockpit on a contiguous range
+  review show [SCOPE] [--json]                                           the change: raw patch, JSON view with --json
+  review show verdict [--session S]                                      the latest recorded verdict
+  review show comment ID                                                 one comment
+  review show tree REF                                                   one snapshot tree
+  review show file PATH --at REF [--side new|old]                        one file at a ref
+  review show bundle [SCOPE] [--task ID]                                 the delivery markdown
+  review list comments|verdicts|snapshots [--session S]
+  review coverage task ID [--markdown]
+  review coverage spec PATH [--from BASE --to HEAD] [--markdown]
+  review coverage issue REF [--markdown]
+  review coverage text PATH [--markdown]
+  review contracts [turn|session|workingtree] [--session S]              OpenAPI contract diff
   review version
-  review snapshot   [--session S] [--kind turn|workingtree] [--turn-start]
-                    (workspace alias)
-  review scope      <turn|session|workingtree> [--session S]
-  review scope      commit --rev REV [--session S]
-  review scope      commits --from REV --to REV [--session S]
-  review tree       --at REF
-  review file       PATH --at REF [--side new|old]
-  review comment    add|list|update|delete ...
-  review bundle     build --session S [--scope turn|session|workingtree]
-                    [--rev REV | --from REV --to REV] [--task ID]
-  review coverage   --task ID [--scope turn|session|workingtree] [--markdown]
-  review coverage   --issue REF [--title T] [--markdown]
-  review coverage   --spec PATH [--title T] [--markdown]
-  review coverage   --spec PATH --from BASE --to HEAD [--markdown]   (swe range)
-  review coverage   --text-file PATH [--title T] [--markdown]
-  review diff       [--scope turn|session|workingtree|commit|commits]  (raw patch)
-                    [--session S] [--rev REV | --from REV --to REV]
-  review api        [--scope turn|session|workingtree] [--session S]   (contract)
-  review clean      [--session S]
-  review rpc        --stdio
-  review            [--scope turn|session|workingtree] [--session S] [--handoff FILE]
-  review tui        same flags as review; --help shows the short form
 
-Scopes:
-  turn        the snapshot that opened this turn -> the newest snapshot
-  session     first turn snapshot -> current turn snapshot
-  workingtree HEAD -> a workingtree snapshot captured when the scope opens
-  commit      first parent of REV -> REV (root commits diff against the empty tree)
-  commits     first parent of --from -> --to; inclusive, first-parent semantics
-              (the range must be contiguous: --from must be an ancestor of --to)
+Mutations (they write .review/ and snapshot refs):
+  review save snapshot [--kind turn|workingtree] [--session S]
+  review start turn [--session S]                                        open the turn boundary
+  review end turn [--session S]                                          close the turn boundary
+  review add comment --path P --ref REF --start N --body T [--author user|agent]
+  review update comment ID --body T
+  review delete comment ID
+  review save verdict --decision pass|fix [--summary T] [--severity-json S]
+                    [--scope turn|session|workingtree|commit|commits] [--rev REV | --from REV --to REV]
+  review prune [--session S]
 
-Every non-interactive command writes one JSON document to stdout, except
-review diff, which writes only the raw unified patch (pipe it to a pager).
+SCOPE = turn | session | workingtree | commit REV | commits FROM TO
+  commit REV     first parent of REV -> REV (root commits diff against the empty tree)
+  commits F T    first parent of FROM -> TO; inclusive, first-parent semantics
+                 (the range must be contiguous: FROM must be an ancestor of TO)
+
+Every query writes one JSON document to stdout, except:
+  review show [SCOPE] without --json writes the raw unified patch;
+  review coverage --markdown writes the markdown matrix.
 Diagnostics go to stderr. Exit codes: 0 ok, 1 error, 2 usage.
 The cockpit is the only interactive surface; its handoff file is the Pi contract.
+
+Transport (internal): review rpc --stdio
+
+Legacy aliases (hidden, one release): snapshot clean scope diff api tree file
+comment verdict bundle tui
 
 Cockpit keys:
   tab            cycle scope turn -> session -> workingtree -> turn

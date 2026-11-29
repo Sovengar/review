@@ -98,6 +98,12 @@ type SessionMeta struct {
 	Session   string `json:"session"`
 	UpdatedAt string `json:"updatedAt"`
 	TurnStart string `json:"turnStart,omitempty"`
+	// TurnOpen is true between agent_start and agent_settled. An open turn
+	// that has not written a snapshot yet still has its previous turn on
+	// screen, so the boundary alone cannot tell "nothing yet" from "finished
+	// and empty". Nil means "recorded by an older build", which only wrote a
+	// boundary at agent_start, so it reads as open.
+	TurnOpen *bool `json:"turnOpen,omitempty"`
 }
 
 // SaveSession refreshes the session record and keeps every existing field.
@@ -117,8 +123,33 @@ func (s *Store) SaveTurnStart(session, ref string) error {
 		meta.Session = session
 		meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		meta.TurnStart = ref
+		open := true
+		meta.TurnOpen = &open
 		return s.writeSessionLocked(meta)
 	})
+}
+
+// SaveTurnEnd marks the current turn as settled, keeping its boundary.
+func (s *Store) SaveTurnEnd(session string) error {
+	return s.withLock(true, func() error {
+		meta := s.readSessionLocked(session)
+		meta.Session = session
+		meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		closed := false
+		meta.TurnOpen = &closed
+		return s.writeSessionLocked(meta)
+	})
+}
+
+// TurnState returns the recorded boundary and whether the turn is still open.
+func (s *Store) TurnState(session string) (ref string, open bool) {
+	var meta SessionMeta
+	_ = s.withLock(false, func() error {
+		meta = s.readSessionLocked(session)
+		return nil
+	})
+	open = meta.TurnOpen == nil || *meta.TurnOpen
+	return meta.TurnStart, open
 }
 
 // TurnStart returns the recorded turn boundary, or "" when the session has

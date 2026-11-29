@@ -38,6 +38,24 @@ func TestCommentCRUDAndEmptyBodyRejected(t *testing.T) {
 	}
 }
 
+func TestSessionTurnEndKeepsBoundary(t *testing.T) {
+	s := Open(t.TempDir())
+	if err := s.SaveTurnStart("s", "refs/review/s/t000003"); err != nil {
+		t.Fatal(err)
+	}
+	ref, open := s.TurnState("s")
+	if ref != "refs/review/s/t000003" || !open {
+		t.Fatalf("state = %q %v, want t000003 open", ref, open)
+	}
+	if err := s.SaveTurnEnd("s"); err != nil {
+		t.Fatal(err)
+	}
+	ref, open = s.TurnState("s")
+	if ref != "refs/review/s/t000003" || open {
+		t.Fatalf("state after end = %q %v, want t000003 closed", ref, open)
+	}
+}
+
 func TestSessionTurnStartSurvivesSessionRefresh(t *testing.T) {
 	s := Open(t.TempDir())
 	if got := s.TurnStart("s"); got != "" {

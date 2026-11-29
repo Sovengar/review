@@ -46,7 +46,7 @@ func TestTurnStartKeepsAnUnchangedTurnEmpty(t *testing.T) {
 
 	// Turn 2 changes nothing: both captures are skipped.
 	runJSON(t, "snapshot", "--session", "s", "--kind", "turn", "--turn-start")
-	runJSON(t, "snapshot", "--session", "s", "--kind", "turn")
+	runJSON(t, "snapshot", "--session", "s", "--kind", "turn", "--turn-end")
 	view = runJSON(t, "scope", "turn", "--session", "s")
 	refs := view["refs"].(map[string]any)
 	if refs["from"] != refs["to"] {
@@ -54,6 +54,39 @@ func TestTurnStartKeepsAnUnchangedTurnEmpty(t *testing.T) {
 	}
 	if files := view["files"].([]any); len(files) != 0 {
 		t.Fatalf("unchanged turn files = %d, want 0", len(files))
+	}
+}
+
+// While the agent is still working on a turn that has written no snapshot yet,
+// turn scope must keep the last finished turn on screen instead of going blank.
+func TestOpenTurnKeepsTheFinishedTurnVisible(t *testing.T) {
+	dir := t.TempDir()
+	execGit(t, dir, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".review/\n"), 0o644)
+	execGit(t, dir, "add", ".")
+	execGit(t, dir, "commit", "-q", "-m", "init")
+	t.Chdir(dir)
+
+	// Turn 1: opens on the committed tree, ends with one changed file.
+	runJSON(t, "snapshot", "--session", "s", "--kind", "turn", "--turn-start")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\nwork\n"), 0o644)
+	runJSON(t, "snapshot", "--session", "s", "--kind", "turn", "--turn-end")
+	finished := runJSON(t, "scope", "turn", "--session", "s")
+	if files := finished["files"].([]any); len(files) != 1 {
+		t.Fatalf("finished turn files = %d, want 1", len(files))
+	}
+
+	// Turn 2 starts and has not written anything yet.
+	runJSON(t, "snapshot", "--session", "s", "--kind", "turn", "--turn-start")
+	open := runJSON(t, "scope", "turn", "--session", "s")
+	refs := open["refs"].(map[string]any)
+	want := finished["refs"].(map[string]any)
+	if refs["from"] != want["from"] || refs["to"] != want["to"] {
+		t.Fatalf("open turn refs = %v, want the finished turn %v", refs, want)
+	}
+	if files := open["files"].([]any); len(files) != 1 {
+		t.Fatalf("open turn files = %d, want the previous turn's 1", len(files))
 	}
 }
 

@@ -1397,7 +1397,13 @@ func (m *Model) gotoFile(d int) {
 		m.State.Message = "only one changed file"
 		return
 	}
-	m.State.FileCursor = ((m.State.FileCursor+d)%n + n) % n
+	order := fileRowOrder(m.State)
+	pos := rowPos(order, m.State.FileCursor)
+	if pos < 0 {
+		m.State.FileCursor = ((m.State.FileCursor+d)%n + n) % n
+	} else {
+		m.State.FileCursor = order[((pos+d)%len(order)+len(order))%len(order)]
+	}
 	if err := m.openPath(m.selectedPath()); err != nil {
 		m.State.LoadError = err.Error()
 		return
@@ -1468,7 +1474,13 @@ func (m *Model) move(d int) {
 		if len(m.State.View.Files) == 0 {
 			return
 		}
-		m.State.FileCursor = clamp(m.State.FileCursor+d, 0, len(m.State.View.Files)-1)
+		order := fileRowOrder(m.State)
+		pos := rowPos(order, m.State.FileCursor)
+		if pos < 0 {
+			m.State.FileCursor = clamp(m.State.FileCursor+d, 0, len(m.State.View.Files)-1)
+		} else {
+			m.State.FileCursor = order[clamp(pos+d, 0, len(order)-1)]
+		}
 		m.markSelection()
 	case PaneContent:
 		m.State.CursorHeader = false

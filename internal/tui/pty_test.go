@@ -417,11 +417,12 @@ func TestPTYSelectionLoadsWithoutEnter(t *testing.T) {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && strings.Contains(f, "Explorer")
 	}, 5*time.Second)
-	// One selection move must load the new file without pressing enter.
+	// One selection move must load the new file without pressing enter. The
+	// tree lists src/nested/ before src/main.go, so the next row is deep.go.
 	p.write("j")
 	updated := p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
-		return strings.Contains(f, "╭─ src/main.go") && len(frameLines(f)) == 30
+		return strings.Contains(f, "╭─ src/nested/deep.go") && len(frameLines(f)) == 30
 	}, 3*time.Second)
 	assertFrame(t, latestFrame(updated), 100, 30)
 	p.write("q")
@@ -438,6 +439,11 @@ func TestPTYArrowAndModifiedCSIAdvanceExactlyOneFile(t *testing.T) {
 		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 30
 	}, 5*time.Second)
 
+	p.write("\x1b[B")
+	p.waitFor(func(s string) bool {
+		f := latestPlainFrame(s)
+		return strings.Contains(f, "╭─ src/nested/deep.go") && len(frameLines(f)) == 30
+	}, 3*time.Second)
 	p.write("\x1b[B")
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
@@ -491,6 +497,7 @@ func TestPTYInlineMarkerOnCommentedLine(t *testing.T) {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 34
 	}, 5*time.Second)
+	p.write("j")
 	p.write("j")
 	frame := p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)

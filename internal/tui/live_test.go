@@ -11,8 +11,9 @@ import (
 // the live poll can be driven without a repository.
 type liveService struct {
 	*fakeService
-	byKind map[string]wire.View
-	tokens map[string]string
+	byKind        map[string]wire.View
+	tokens        map[string]string
+	commentsToken string
 }
 
 func (f *liveService) OpenScopeSpec(sp review.Scope) (wire.View, error) {
@@ -23,6 +24,8 @@ func (f *liveService) OpenScopeSpec(sp review.Scope) (wire.View, error) {
 }
 
 func (f *liveService) ScopeToken(sp review.Scope) string { return f.tokens[sp.Kind] }
+
+func (f *liveService) CommentsToken() string { return f.commentsToken }
 
 func liveTurnView(from, to string) wire.View {
 	return wire.View{
@@ -126,6 +129,27 @@ func TestFollowKeepsFallbackNoteWhenTurnEmpties(t *testing.T) {
 	}
 	if want := "turn scope empty · showing working tree"; m.State.Message != want {
 		t.Fatalf("message = %q, want %q", m.State.Message, want)
+	}
+}
+
+// A note written by the agent shows up on the next poll, without a keypress.
+func TestFollowReloadsCommentsWhenANoteArrives(t *testing.T) {
+	svc, m := liveFixture(t)
+	if m.Follow() {
+		t.Fatal("first poll reloaded")
+	}
+	withNote := liveTurnView("t1", "t2")
+	withNote.Comments = []wire.Comment{{
+		ID: "n1", Path: "a.txt", StartLine: 1, EndLine: 1, Body: "agent note",
+		Author: wire.AuthorAgent, State: wire.StatePending,
+	}}
+	svc.byKind[review.ScopeTurn] = withNote
+	svc.commentsToken = "1|n1|pending"
+	if !m.Follow() {
+		t.Fatal("note did not refresh the cockpit")
+	}
+	if len(m.State.Comments) != 1 || m.State.Comments[0].Body != "agent note" {
+		t.Fatalf("comments = %+v, want the agent note", m.State.Comments)
 	}
 }
 

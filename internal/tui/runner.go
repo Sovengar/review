@@ -83,6 +83,12 @@ type ScopeWatcher interface {
 	ScopeToken(sp review.Scope) string
 }
 
+// CommentWatcher is the optional capability behind live comments: an agent
+// note written from another process must appear without a keypress.
+type CommentWatcher interface {
+	CommentsToken() string
+}
+
 // RunWithEditorWatch behaves like RunWithEditor and, when watch is true,
 // reloads the workingtree scope after the worktree settles.
 func RunWithEditorWatch(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error, editor func(path string, line int) error, watch bool, opts ...Option) error {

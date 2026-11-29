@@ -307,7 +307,8 @@ func (s *Service) ScopeToken(sp Scope) string {
 	newest := turns[len(turns)-1].Ref
 	switch sp.Kind {
 	case snapshot.ScopeTurn:
-		return s.Store.TurnStart(s.Session) + "|" + newest
+		ref, open := s.Store.TurnState(s.Session)
+		return fmt.Sprintf("%s|%t|%s", ref, open, newest)
 	case snapshot.ScopeSession:
 		return newest
 	}
@@ -319,7 +320,7 @@ func (s *Service) ScopeToken(sp Scope) string {
 // report and coverage all resolve the same turn.
 func (s *Service) withTurnStart(sp Scope) Scope {
 	if sp.Kind == snapshot.ScopeTurn && sp.TurnStart == "" {
-		sp.TurnStart = s.Store.TurnStart(s.Session)
+		sp.TurnStart, sp.TurnOpen = s.Store.TurnState(s.Session)
 	}
 	return sp
 }

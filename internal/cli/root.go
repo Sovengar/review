@@ -116,13 +116,17 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	session := addSessionFlag(fs, "default")
 	kind := fs.String("kind", "turn", "turn or workingtree (workspace alias)")
 	turnStart := fs.Bool("turn-start", false, "mark the snapshot as the start of the current turn")
+	turnEnd := fs.Bool("turn-end", false, "mark the current turn as settled")
 	if err := fs.Parse(args); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
 	*kind = canonicalScope(*kind)
-	if *turnStart && *kind != snapshot.ScopeTurn {
-		return report(stdout, stderr, nil, usage("--turn-start only applies to the turn kind"))
+	if *turnStart && *turnEnd {
+		return report(stdout, stderr, nil, usage("--turn-start and --turn-end are exclusive"))
+	}
+	if (*turnStart || *turnEnd) && *kind != snapshot.ScopeTurn {
+		return report(stdout, stderr, nil, usage("--turn-start/--turn-end only apply to the turn kind"))
 	}
 	repo, err := openRepo()
 	if err != nil {
@@ -136,11 +140,18 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return report(stdout, stderr, nil, err)
 	}
-	if *turnStart {
+	if *turnStart || *turnEnd {
 		// The turn boundary is a pointer, not a snapshot: record the current
 		// snapshot even when the capture itself was skipped, so an unchanged
 		// turn resolves to an empty diff instead of the previous one.
-		if err := store.Open(repo.Root).SaveTurnStart(*session, snap.Ref); err != nil {
+		st := store.Open(repo.Root)
+		var err error
+		if *turnStart {
+			err = st.SaveTurnStart(*session, snap.Ref)
+		} else {
+			err = st.SaveTurnEnd(*session)
+		}
+		if err != nil {
 			return report(stdout, stderr, nil, err)
 		}
 	}
@@ -821,7 +832,7 @@ func helpText() string {
 
 Usage:
   review version
-  review snapshot   [--session S] [--kind turn|workingtree] [--turn-start]
+  review snapshot   [--session S] [--kind turn|workingtree] [--turn-start|--turn-end]
                     (workspace alias)
   review scope      <turn|session|workingtree> [--session S]
   review scope      commit --rev REV [--session S]

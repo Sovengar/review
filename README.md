@@ -216,8 +216,10 @@ delivery mode. The binary is `$REVIEW_BIN`, falling back to
 `review` on `PATH`.
 
 The extension records the turn boundary on `agent_start` (`snapshot
---turn-start`) and snapshots on `agent_settled`, so `turn` is the work of the
-current turn even when that turn changed nothing. It suspends Pi's TUI
+--turn-start`) and closes it on `agent_settled` (`--turn-end`), so `turn` is the
+work of the current turn even when that turn changed nothing. While a turn is
+still running and has not written a snapshot yet, `turn` keeps showing the
+previous finished turn instead of going blank. It suspends Pi's TUI
 with `tui.stop()` while the cockpit runs, restores it with `tui.start()`, and
 re-derives the session id from Pi's session file on every hook.
 

@@ -43,6 +43,10 @@ type Scope struct {
 	// against the newest snapshot; empty falls back to the newest two, which is
 	// the pre-boundary behaviour. The service fills it from session state.
 	TurnStart string
+	// TurnOpen is true while the agent is still working on that turn. An open
+	// turn without a snapshot of its own shows the previous finished turn, so
+	// the cockpit never blanks out between agent_start and the first snapshot.
+	TurnOpen bool
 }
 
 // String returns the scope kind, which is also the public wire value.
@@ -305,9 +309,16 @@ func (m *Manager) ResolveScopeSpec(sp Scope) (wire.Refs, error) {
 		// turn that changed nothing must read as empty instead of replaying the
 		// previous one.
 		for _, turn := range turns {
-			if sp.TurnStart != "" && turn.Ref == sp.TurnStart {
-				return wire.Refs{From: turn.Ref, To: to.Ref}, nil
+			if sp.TurnStart == "" || turn.Ref != sp.TurnStart {
+				continue
 			}
+			from := turn.Ref
+			// The turn is open and has not written a snapshot yet: keep showing
+			// the last finished turn instead of an empty diff.
+			if sp.TurnOpen && turn.Ref == to.Ref && len(turns) > 1 {
+				from = turns[len(turns)-2].Ref
+			}
+			return wire.Refs{From: from, To: to.Ref}, nil
 		}
 		from := gitx.EmptyTree
 		if len(turns) > 1 {

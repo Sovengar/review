@@ -543,7 +543,7 @@ func keybindGlobalEntries(s State) []keybind {
 	if s.Editor || s.SearchEditing || s.PickerOpen {
 		return nil
 	}
-	return []keybind{{"t", "Commit hashes"}, {"s", "send"}, {"q", "quit"}}
+	return []keybind{{"ctrl-c", "Commit hashes"}, {"s", "send"}, {"q", "quit"}}
 }
 
 func keybindEntries(s State) []keybind {

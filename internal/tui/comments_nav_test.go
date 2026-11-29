@@ -61,7 +61,7 @@ func TestEnterOnEmptyCommentsQueueReportsAndKeepsFocus(t *testing.T) {
 }
 
 // TestEscapeAbortsNeverQuits pins the esc contract: esc closes or steps back
-// and only q (and ctrl-c) end the cockpit.
+// and only q ends the cockpit.
 func TestEscapeAbortsNeverQuits(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -125,12 +125,15 @@ func TestEscapeAbortsNeverQuits(t *testing.T) {
 	}
 }
 
-// TestOnlyQAndCtrlCQuit pins which keys end the cockpit.
-func TestOnlyQAndCtrlCQuit(t *testing.T) {
-	for _, key := range []string{"q", "ctrl-c"} {
-		_, m := fixture(t)
-		if quit := m.Update(KeyMsg{Key: key}); !quit {
-			t.Fatalf("%q should quit", key)
-		}
+// TestOnlyQQuits pins which key ends the cockpit: ctrl-c opens the commit
+// picker now, so q is the only quit key.
+func TestOnlyQQuits(t *testing.T) {
+	_, m := fixture(t)
+	if quit := m.Update(KeyMsg{Key: "q"}); !quit {
+		t.Fatal("q should quit")
+	}
+	_, m = fixture(t)
+	if quit := m.Update(KeyMsg{Key: "ctrl-c"}); quit {
+		t.Fatal("ctrl-c must open the commit picker, not quit")
 	}
 }

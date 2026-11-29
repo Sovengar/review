@@ -276,7 +276,7 @@ func (m *Model) Update(msg KeyMsg) bool {
 		return false
 	}
 	switch k {
-	case "q", "ctrl-c":
+	case "q":
 		if m.keepOpen && m.sent {
 			// The sent handoff was already consumed: quitting writes nothing,
 			// so the poller never reports a cancel after a delivery.
@@ -305,7 +305,7 @@ func (m *Model) Update(msg KeyMsg) bool {
 		return false
 	case "tab":
 		m.cycleScope()
-	case "t":
+	case "ctrl-c":
 		m.openPicker()
 	case "e":
 		m.toggleExplorer()

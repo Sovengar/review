@@ -822,7 +822,7 @@ Options:
   --keep-open keep the cockpit open after send (side-pane mode: the handoff
               is delivered by a file poller, not by the exit code)
 
-The cockpit commit picker (t) lists the newest commits first: enter reviews one
+The cockpit commit picker (ctrl-c) lists the newest commits first: enter reviews one
 commit, space marks a range endpoint and enter reviews the inclusive range.
 `
 }
@@ -877,7 +877,7 @@ comment verdict bundle tui
 
 Cockpit keys:
   tab            cycle scope turn -> session -> workingtree -> turn
-  t              open the commit hashes picker (enter one commit, space+enter a range)
+  ctrl-c         open the commit hashes picker (enter one commit, space+enter a range)
   j/k            move down/up (files, content or queue)
   J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
   {/}            previous/next changed file

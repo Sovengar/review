@@ -100,6 +100,13 @@ type ScopeOpener interface {
 	OpenScopeSpec(review.Scope) (wire.View, error)
 }
 
+// NotesPrefs is the optional capability that remembers the agent-notes toggle
+// across cockpit restarts. Without it the toggle starts hidden.
+type NotesPrefs interface {
+	AgentNotesPref() bool
+	SaveAgentNotesPref(on bool) error
+}
+
 // CommitLister is the optional capability behind the commit picker.
 type CommitLister interface {
 	ListCommits(limit int) ([]wire.Commit, error)
@@ -208,6 +215,10 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 	if len(view.Files) > 0 {
 		_ = m.openPath(view.Files[0].Path)
 	}
+	// Restore the stored notes toggle before anything reads it.
+	if prefs, ok := svc.(NotesPrefs); ok && prefs.AgentNotesPref() {
+		m.State.AgentNotes = true
+	}
 	// openPath clears the footer, so the fallback note is set last.
 	if fellBack {
 		m.State.Message = emptyScope + " scope empty · showing working tree"
@@ -308,6 +319,9 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.cycleLayout()
 	case "a":
 		m.State.AgentNotes = !m.State.AgentNotes
+		if prefs, ok := m.Service.(NotesPrefs); ok {
+			_ = prefs.SaveAgentNotesPref(m.State.AgentNotes)
+		}
 		if m.State.AgentNotes {
 			m.State.Message = "agent notes: shown"
 		} else {

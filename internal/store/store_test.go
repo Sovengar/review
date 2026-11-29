@@ -38,6 +38,25 @@ func TestCommentCRUDAndEmptyBodyRejected(t *testing.T) {
 	}
 }
 
+func TestAgentNotesPrefRoundTrip(t *testing.T) {
+	s := Open(t.TempDir())
+	if s.AgentNotes("s") {
+		t.Fatal("notes pref should start hidden")
+	}
+	if err := s.SaveAgentNotes("s", true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.AgentNotes("s") {
+		t.Fatal("notes pref not stored")
+	}
+	if err := s.SaveSession("s"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.AgentNotes("s") {
+		t.Fatal("SaveSession cleared the notes pref")
+	}
+}
+
 func TestSessionTurnEndKeepsBoundary(t *testing.T) {
 	s := Open(t.TempDir())
 	if err := s.SaveTurnStart("s", "refs/review/s/t000003"); err != nil {

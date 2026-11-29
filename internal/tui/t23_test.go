@@ -14,7 +14,7 @@ func TestKeybindBarKeepsPrimaryContentKeysVisibleAt100AndUp(t *testing.T) {
 		checkFrame(t, frame, cols, 40)
 		lines := strings.Split(frame, "\n")
 		bar := stripANSIForLog(strings.Join(footerLines(lines), "\n"))
-		for _, want := range []string{"J/K", "c comment", "C comments", "[/] note", "E edit", "x del"} {
+		for _, want := range []string{"J/K", "c comment", "C comments", "[/] comment", "E edit", "x del"} {
 			if !strings.Contains(bar, want) {
 				t.Fatalf("%d cols: keybinds bar missing %q:\n%s", cols, want, bar)
 			}

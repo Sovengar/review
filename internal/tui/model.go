@@ -52,7 +52,12 @@ type State struct {
 	HiddenQueue   bool
 	InfoLine      bool
 	Layout        string
-	AgentNotes    bool
+	// AgentReplies shows agent-authored comments in the diff pane. The
+	// comments overlay ignores it, so a reply stays readable there.
+	AgentReplies bool
+	// OpenThread is the thread id whose replies the comments overlay lists
+	// under their root. Empty means every thread is collapsed.
+	OpenThread string
 
 	// TaskID is the tsk task whose requirements the Tests overlay maps.
 	TaskID        string
@@ -106,11 +111,11 @@ type ScopeOpener interface {
 	OpenScopeSpec(review.Scope) (wire.View, error)
 }
 
-// NotesPrefs is the optional capability that remembers the agent-notes toggle
-// across cockpit restarts. Without it the toggle starts hidden.
-type NotesPrefs interface {
-	AgentNotesPref() bool
-	SaveAgentNotesPref(on bool) error
+// RepliesPrefs is the optional capability that remembers the agent-reply
+// toggle across cockpit restarts. Without it the toggle starts hidden.
+type RepliesPrefs interface {
+	AgentRepliesPref() bool
+	SaveAgentRepliesPref(on bool) error
 }
 
 // CommitLister is the optional capability behind the commit picker.
@@ -221,9 +226,9 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 	if len(view.Files) > 0 {
 		_ = m.openPath(view.Files[0].Path)
 	}
-	// Restore the stored notes toggle before anything reads it.
-	if prefs, ok := svc.(NotesPrefs); ok && prefs.AgentNotesPref() {
-		m.State.AgentNotes = true
+	// Restore the stored reply toggle before anything reads it.
+	if prefs, ok := svc.(RepliesPrefs); ok && prefs.AgentRepliesPref() {
+		m.State.AgentReplies = true
 	}
 	// openPath clears the footer, so the fallback note is set last.
 	if fellBack {
@@ -274,8 +279,10 @@ func (m *Model) Update(msg KeyMsg) bool {
 		return false
 	}
 	if m.State.SubmenuOpen {
-		m.updateSubmenu(k)
-		return false
+		if m.updateSubmenu(k) {
+			return false
+		}
+		// A key outside the menu cancels it and keeps its normal meaning.
 	}
 	if m.State.SearchEditing {
 		m.updateSearchInput(k)
@@ -328,16 +335,18 @@ func (m *Model) Update(msg KeyMsg) bool {
 	case "v":
 		m.cycleLayout()
 	case "a":
-		m.State.AgentNotes = !m.State.AgentNotes
-		if prefs, ok := m.Service.(NotesPrefs); ok {
-			_ = prefs.SaveAgentNotesPref(m.State.AgentNotes)
+		m.State.AgentReplies = !m.State.AgentReplies
+		if prefs, ok := m.Service.(RepliesPrefs); ok {
+			_ = prefs.SaveAgentRepliesPref(m.State.AgentReplies)
 		}
-		if m.State.AgentNotes {
-			m.State.Message = "agent notes: shown"
+		if m.State.AgentReplies {
+			m.State.Message = "agent replies: shown"
 		} else {
-			m.State.Message = "agent notes: hidden"
+			m.State.Message = "agent replies: hidden"
 		}
 		m.clampQueueCursor()
+	case "space":
+		m.toggleThread()
 	case "j", "down":
 		m.move(1)
 	case "k", "up":
@@ -372,6 +381,13 @@ func (m *Model) Update(msg KeyMsg) bool {
 			m.openQueuedComment()
 		}
 	case "c":
+		// The explorer only holds files, so c has one honest meaning there.
+		if m.State.Focus == PaneFiles {
+			if err := m.beginComment(wire.ScopeFile); err != nil {
+				m.State.Message = err.Error()
+			}
+			break
+		}
 		m.openSubmenu()
 	case "/":
 		m.startSearch()
@@ -384,8 +400,8 @@ func (m *Model) Update(msg KeyMsg) bool {
 	case "[":
 		m.gotoComment(-1)
 	case "x", "delete":
-		if m.State.Focus == PaneQueue && len(queueComments(m.State)) > 0 {
-			comments := orderedComments(m.State)
+		if m.State.Focus == PaneQueue && len(threadRoots(m.State)) > 0 {
+			comments := threadRoots(m.State)
 			idx := clamp(m.State.QueueCursor, 0, len(comments)-1)
 			c := comments[idx]
 			if err := m.Service.DeleteComment(c.ID); err != nil {
@@ -520,7 +536,7 @@ func (m *Model) Follow() bool {
 		return false
 	}
 	changed := m.followScope()
-	// An agent note can arrive from another process (the agent itself, a
+	// An agent reply can arrive from another process (the agent itself, a
 	// script, another pane). Comments ride the same poll so the note shows up
 	// without a keypress.
 	if watcher, ok := m.Service.(CommentWatcher); ok {
@@ -730,10 +746,10 @@ type submenuEntry struct {
 // the rendered menu and of the keys updateSubmenu accepts.
 func commentSubmenuEntries() []submenuEntry {
 	return []submenuEntry{
-		{"c", "comment line/hunk"},
-		{"f", "comment file"},
-		{"x", "expand comment"},
-		{"esc", "close"},
+		{"c", "line/hunk"},
+		{"f", "file"},
+		{"x", "expand"},
+		{"esc", "cancel"},
 	}
 }
 
@@ -748,13 +764,13 @@ func (m *Model) openSubmenu() {
 	m.State.Message = ""
 }
 
-// updateSubmenu consumes one key while the menu is open. The listed key runs
-// its action, esc closes, and any other key only closes the menu, so a typo
-// never starts a comment.
-func (m *Model) updateSubmenu(k string) {
+// updateSubmenu handles one key while the menu is open. It reports whether the
+// key belonged to the menu; a key outside it cancels the menu and keeps its
+// normal meaning, so the cockpit never waits for a second keystroke.
+func (m *Model) updateSubmenu(k string) bool {
 	m.State.SubmenuOpen = false
 	switch k {
-	case "esc", "ctrl-c":
+	case "esc":
 		m.State.Message = ""
 	case "c":
 		scope := wire.ScopeLine
@@ -771,8 +787,30 @@ func (m *Model) updateSubmenu(k string) {
 	case "x":
 		m.expandComment()
 	default:
-		m.State.Message = "comment menu closed · c to reopen"
+		return false
 	}
+	return true
+}
+
+// toggleThread expands the conversation under the selected root in the
+// comments overlay. Replies are read there, never as navigation stops.
+func (m *Model) toggleThread() {
+	if m.State.Focus != PaneQueue {
+		return
+	}
+	roots := threadRoots(m.State)
+	if len(roots) == 0 {
+		m.State.Message = "no comments"
+		return
+	}
+	root := roots[clamp(m.State.QueueCursor, 0, len(roots)-1)]
+	if m.State.OpenThread == root.ID {
+		m.State.OpenThread = ""
+		m.State.Message = "thread collapsed"
+		return
+	}
+	m.State.OpenThread = root.ID
+	m.State.Message = fmt.Sprintf("thread open · %d replies", len(repliesUnder(m.State.Comments, root.ID)))
 }
 
 // expandComment opens the comment under the cursor in a read-only overlay.
@@ -791,7 +829,7 @@ func (m *Model) expandComment() {
 // commentAtCursor resolves the comment the expanded view shows.
 func (m *Model) commentAtCursor() (wire.Comment, bool) {
 	if m.State.Focus == PaneQueue {
-		comments := orderedComments(m.State)
+		comments := threadRoots(m.State)
 		if len(comments) == 0 {
 			return wire.Comment{}, false
 		}
@@ -808,7 +846,7 @@ func (m *Model) commentAtCursor() (wire.Comment, bool) {
 	}
 	var fileComment wire.Comment
 	haveFile := false
-	for _, c := range orderedComments(m.State) {
+	for _, c := range threadRoots(m.State) {
 		if c.Path != path {
 			continue
 		}
@@ -854,72 +892,101 @@ func (m *Model) focusVisiblePane() {
 	m.State.Focus = PaneContent
 }
 
+// isAgentComment reports whether the agent wrote this comment or reply.
 func isAgentComment(c wire.Comment) bool { return c.Author == wire.AuthorAgent }
 
+// isReply reports whether the comment answers another comment.
+func isReply(c wire.Comment) bool { return c.ParentID != "" }
+
+// commentVisible reports whether the diff pane shows this comment. The
+// comments overlay ignores the toggle, so a hidden reply stays readable there.
 func commentVisible(s State, c wire.Comment) bool {
-	return s.AgentNotes || !isAgentComment(c)
+	return s.AgentReplies || !isAgentComment(c)
 }
 
-type queuedComment struct {
-	c     wire.Comment
-	depth int
-}
-
-// queueComments returns the visible comments in thread order: roots in their
-// original order, each reply directly under the comment it answers.
-func queueComments(s State) []queuedComment {
-	visible := make([]wire.Comment, 0, len(s.Comments))
-	byID := make(map[string]wire.Comment, len(s.Comments))
+// visibleComments returns the comments the diff pane shows, in stored order. A
+// reply whose thread is hidden is hidden too, so a visible reply never dangles
+// without the comment it answers.
+func visibleComments(s State) []wire.Comment {
+	known := make(map[string]wire.Comment, len(s.Comments))
 	for _, c := range s.Comments {
-		if !commentVisible(s, c) {
-			continue
+		if c.ID != "" {
+			known[c.ID] = c
 		}
-		visible = append(visible, c)
-		byID[c.ID] = c
 	}
-	children := make(map[string][]wire.Comment)
-	var roots []wire.Comment
-	for _, c := range visible {
-		if c.ParentID != "" {
-			if _, ok := byID[c.ParentID]; ok {
-				children[c.ParentID] = append(children[c.ParentID], c)
+	memo := make(map[string]bool, len(s.Comments))
+	var visible func(c wire.Comment, depth int) bool
+	visible = func(c wire.Comment, depth int) bool {
+		if c.ID != "" {
+			if v, ok := memo[c.ID]; ok {
+				return v
+			}
+		}
+		allow := commentVisible(s, c)
+		if allow && isReply(c) {
+			if parent, ok := known[c.ParentID]; ok {
+				allow = depth < 32 && visible(parent, depth+1)
+			}
+		}
+		if c.ID != "" {
+			memo[c.ID] = allow
+		}
+		return allow
+	}
+	out := make([]wire.Comment, 0, len(s.Comments))
+	for _, c := range s.Comments {
+		if visible(c, 0) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// repliesUnder returns every reply below root, depth first, in stored order.
+// The caller chooses the visibility by the slice it passes in.
+func repliesUnder(comments []wire.Comment, rootID string) []wire.Comment {
+	var out []wire.Comment
+	if rootID == "" {
+		return out
+	}
+	seen := map[string]bool{rootID: true}
+	frontier := []string{rootID}
+	for len(frontier) > 0 {
+		id := frontier[0]
+		frontier = frontier[1:]
+		for _, c := range comments {
+			if c.ParentID != id || c.ID == "" || seen[c.ID] {
 				continue
 			}
+			seen[c.ID] = true
+			out = append(out, c)
+			frontier = append(frontier, c.ID)
+		}
+	}
+	return out
+}
+
+// threadRoots returns the visible comments that open a thread, in their
+// original order. Navigation walks these: a reply is never a stop of its own,
+// it is read inside the thread it answers.
+func threadRoots(s State) []wire.Comment {
+	visible := visibleComments(s)
+	known := make(map[string]bool, len(visible))
+	for _, c := range visible {
+		known[c.ID] = true
+	}
+	roots := make([]wire.Comment, 0, len(visible))
+	for _, c := range visible {
+		if isReply(c) && known[c.ParentID] {
+			continue
 		}
 		roots = append(roots, c)
 	}
-	var out []queuedComment
-	seen := map[string]bool{}
-	var add func(c wire.Comment, depth int)
-	add = func(c wire.Comment, depth int) {
-		if c.ID != "" && seen[c.ID] {
-			return
-		}
-		if c.ID != "" {
-			seen[c.ID] = true
-		}
-		out = append(out, queuedComment{c: c, depth: depth})
-		for _, child := range children[c.ID] {
-			add(child, depth+1)
-		}
-	}
-	for _, root := range roots {
-		add(root, 0)
-	}
-	return out
-}
-
-func orderedComments(s State) []wire.Comment {
-	entries := queueComments(s)
-	out := make([]wire.Comment, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, e.c)
-	}
-	return out
+	return roots
 }
 
 func (m *Model) clampQueueCursor() {
-	n := len(queueComments(m.State))
+	n := len(threadRoots(m.State))
 	if n == 0 {
 		m.State.QueueCursor = 0
 		return
@@ -930,7 +997,7 @@ func (m *Model) clampQueueCursor() {
 }
 
 func (m *Model) gotoComment(d int) {
-	comments := orderedComments(m.State)
+	comments := threadRoots(m.State)
 	n := len(comments)
 	if n == 0 {
 		m.State.Message = "no comments"
@@ -952,7 +1019,7 @@ func (m *Model) gotoComment(d int) {
 // cursor to the file and line of the comment it points at, closes the overlay
 // and gives the diff the focus back, so the code is readable.
 func (m *Model) openQueuedComment() {
-	comments := orderedComments(m.State)
+	comments := threadRoots(m.State)
 	if len(comments) == 0 {
 		m.State.Message = "no comments"
 		return
@@ -998,7 +1065,7 @@ func (m *Model) abort() {
 // jumpToComment moves the cursor to the comment at index next of the queue
 // order, keeps the queue cursor on it and reports the position.
 func (m *Model) jumpToComment(next int) {
-	comments := orderedComments(m.State)
+	comments := threadRoots(m.State)
 	n := len(comments)
 	if n == 0 {
 		m.State.Message = "no comments"
@@ -1305,7 +1372,7 @@ func (m *Model) move(d int) {
 		m.State.CursorHeader = false
 		m.State.LineCursor = clamp(m.State.LineCursor+d, 0, maxInt(0, len(m.State.File.Lines)-1))
 	case PaneQueue:
-		if n := len(queueComments(m.State)); n > 0 {
+		if n := len(threadRoots(m.State)); n > 0 {
 			m.State.QueueCursor = clamp(m.State.QueueCursor+d, 0, n-1)
 		}
 	}

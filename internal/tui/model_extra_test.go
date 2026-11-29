@@ -36,7 +36,7 @@ func TestModelKeysRenderedFrames(t *testing.T) {
 	m.Finish = func(string, review.Scope) error { return nil }
 	for _, k := range []string{"tab", "j", "k", "enter", "c", "x", "s"} {
 		frame := m.View()
-		if !strings.Contains(frame, "notes") || !strings.Contains(frame, "layout") {
+		if !strings.Contains(frame, "replies") || !strings.Contains(frame, "Visuals") {
 			t.Fatalf("missing title bar segments in frame")
 		}
 		m.Update(KeyMsg{Key: k})

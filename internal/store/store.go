@@ -98,8 +98,12 @@ type SessionMeta struct {
 	Session   string `json:"session"`
 	UpdatedAt string `json:"updatedAt"`
 	TurnStart string `json:"turnStart,omitempty"`
-	// AgentNotes remembers the cockpit's notes toggle, so reopening a review
+	// AgentReplies remembers the cockpit's reply toggle, so reopening a review
 	// does not hide the agent replies the reviewer was reading.
+	AgentReplies *bool `json:"agentReplies,omitempty"`
+	// AgentNotes is the legacy key written while replies were still called
+	// notes. It is read, never written, so a session saved by an older build
+	// keeps its toggle.
 	AgentNotes *bool `json:"agentNotes,omitempty"`
 	// TurnOpen is true between agent_start and agent_settled. An open turn
 	// that has not written a snapshot yet still has its previous turn on
@@ -144,25 +148,31 @@ func (s *Store) SaveTurnEnd(session string) error {
 	})
 }
 
-// SaveAgentNotes records the notes toggle for this session.
-func (s *Store) SaveAgentNotes(session string, on bool) error {
+// SaveAgentReplies records the agent-reply toggle for this session.
+func (s *Store) SaveAgentReplies(session string, on bool) error {
 	return s.withLock(true, func() error {
 		meta := s.readSessionLocked(session)
 		meta.Session = session
 		meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		meta.AgentNotes = &on
+		meta.AgentReplies = &on
+		meta.AgentNotes = nil
 		return s.writeSessionLocked(meta)
 	})
 }
 
-// AgentNotes reports the stored notes toggle; absent means hidden.
-func (s *Store) AgentNotes(session string) bool {
+// AgentReplies reports the stored agent-reply toggle; absent means hidden. The
+// legacy notes key answers for a session saved before the rename.
+func (s *Store) AgentReplies(session string) bool {
 	var meta SessionMeta
 	_ = s.withLock(false, func() error {
 		meta = s.readSessionLocked(session)
 		return nil
 	})
-	return meta.AgentNotes != nil && *meta.AgentNotes
+	on := meta.AgentReplies
+	if on == nil {
+		on = meta.AgentNotes
+	}
+	return on != nil && *on
 }
 
 // TurnState returns the recorded boundary and whether the turn is still open.

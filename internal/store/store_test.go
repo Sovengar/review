@@ -38,22 +38,45 @@ func TestCommentCRUDAndEmptyBodyRejected(t *testing.T) {
 	}
 }
 
-func TestAgentNotesPrefRoundTrip(t *testing.T) {
+func TestAgentRepliesPrefRoundTrip(t *testing.T) {
 	s := Open(t.TempDir())
-	if s.AgentNotes("s") {
-		t.Fatal("notes pref should start hidden")
+	if s.AgentReplies("s") {
+		t.Fatal("replies pref should start hidden")
 	}
-	if err := s.SaveAgentNotes("s", true); err != nil {
+	if err := s.SaveAgentReplies("s", true); err != nil {
 		t.Fatal(err)
 	}
-	if !s.AgentNotes("s") {
-		t.Fatal("notes pref not stored")
+	if !s.AgentReplies("s") {
+		t.Fatal("replies pref not stored")
 	}
 	if err := s.SaveSession("s"); err != nil {
 		t.Fatal(err)
 	}
-	if !s.AgentNotes("s") {
-		t.Fatal("SaveSession cleared the notes pref")
+	if !s.AgentReplies("s") {
+		t.Fatal("SaveSession cleared the replies pref")
+	}
+}
+
+// A session saved while the toggle was still called notes keeps its state.
+func TestLegacyNotesKeyStillAnswersTheRepliesPref(t *testing.T) {
+	dir := t.TempDir()
+	s := Open(dir)
+	path := filepath.Join(dir, ".review", "sessions", "s", "session.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("{\n  \"session\": \"s\",\n  \"agentNotes\": true\n}\n")
+	if err := os.WriteFile(path, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !s.AgentReplies("s") {
+		t.Fatal("legacy notes key was ignored")
+	}
+	if err := s.SaveAgentReplies("s", false); err != nil {
+		t.Fatal(err)
+	}
+	if s.AgentReplies("s") {
+		t.Fatal("toggle off did not win over the legacy key")
 	}
 }
 

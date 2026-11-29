@@ -7,23 +7,55 @@ import (
 	"reviewcli.dev/review/internal/wire"
 )
 
-// The c key opens a menu, it never starts a comment on its own.
-func TestSubmenuListsCommentScopesAndStartsNoEditor(t *testing.T) {
+// footerBox returns the keybinds section of a frame, one string per row.
+func footerBox(t *testing.T, s State) string {
+	t.Helper()
+	lines := strings.Split(Render(s), "\n")
+	return stripANSIForLog(strings.Join(footerLines(lines), "\n"))
+}
+
+// The c menu lives inside the keybinds section; it never covers the diff.
+func TestSubmenuRendersInsideKeybindsSection(t *testing.T) {
 	_, m := fixture(t)
-	m.State.Width, m.State.Height = 100, 30
+	m.State.Width, m.State.Height = 120, 30
 	m.State.Focus = PaneContent
+	before := strings.Split(Render(m.State), "\n")
 	m.Update(KeyMsg{Key: "c"})
 	if !m.State.SubmenuOpen || m.State.Editor {
-		t.Fatalf("c should open the menu only: submenu=%v editor=%v", m.State.SubmenuOpen, m.State.Editor)
+		t.Fatalf("c should only arm the menu: submenu=%v editor=%v", m.State.SubmenuOpen, m.State.Editor)
 	}
-	frame := stripANSIForLog(Render(m.State))
-	for _, want := range []string{"Comment", "c comment line/hunk", "f comment file", "x expand comment", "esc close"} {
-		if !strings.Contains(frame, want) {
-			t.Fatalf("menu missing %q:\n%s", want, frame)
+	after := strings.Split(Render(m.State), "\n")
+	if len(before) != len(after) {
+		t.Fatalf("the menu changed the frame height: %d -> %d", len(before), len(after))
+	}
+	// The top of the body is the same: nothing is drawn over the diff.
+	for i := 1; i < 10; i++ {
+		if before[i] != after[i] {
+			t.Fatalf("the menu changed body row %d:\n%s", i, after[i])
 		}
 	}
-	if text := keybindText(m.State); !strings.Contains(text, "f comment file") {
-		t.Fatalf("footer does not follow the menu: %q", text)
+	bar := footerBox(t, m.State)
+	for _, want := range []string{"Keys · Comment menu", "c line/hunk", "f file", "x expand", "esc cancel"} {
+		if !strings.Contains(bar, want) {
+			t.Fatalf("keybinds section missing %q:\n%s", want, bar)
+		}
+	}
+}
+
+// From the explorer c means one thing: comment the whole file.
+func TestExplorerCTakesAFileCommentWithoutMenu(t *testing.T) {
+	svc, m := fixture(t)
+	m.State.Focus = PaneFiles
+	m.Update(KeyMsg{Key: "c"})
+	if m.State.SubmenuOpen || !m.State.Editor {
+		t.Fatalf("explorer c should open the editor at once: submenu=%v editor=%v", m.State.SubmenuOpen, m.State.Editor)
+	}
+	for _, r := range "whole" {
+		m.Update(KeyMsg{Key: string(r)})
+	}
+	m.Update(KeyMsg{Key: "enter"})
+	if len(svc.added) != 1 || svc.added[0].Scope != wire.ScopeFile {
+		t.Fatalf("explorer c should take a file comment: %+v", svc.added)
 	}
 }
 
@@ -48,18 +80,29 @@ func TestSubmenuKeysPickTheCommentScope(t *testing.T) {
 	}
 }
 
-func TestSubmenuClosesOnUnknownKeyAndEsc(t *testing.T) {
-	svc, m := fixture(t)
+// esc cancels the menu; any other key cancels it and keeps its own meaning.
+func TestSubmenuCancelKeepsTheNextKeyWorking(t *testing.T) {
+	_, m := fixture(t)
 	m.State.Focus = PaneContent
-	for _, k := range []string{"z", "esc"} {
-		m.Update(KeyMsg{Key: "c"})
-		m.Update(KeyMsg{Key: k})
-		if m.State.SubmenuOpen || m.State.Editor {
-			t.Fatalf("%q should only close the menu: submenu=%v editor=%v", k, m.State.SubmenuOpen, m.State.Editor)
-		}
+	m.State.LineCursor = 0
+	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "esc"})
+	if m.State.SubmenuOpen || m.State.Editor {
+		t.Fatalf("esc should only cancel: submenu=%v editor=%v", m.State.SubmenuOpen, m.State.Editor)
 	}
-	if len(svc.added) != 0 {
-		t.Fatalf("menu keys started a comment: %+v", svc.added)
+
+	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "j"})
+	if m.State.SubmenuOpen {
+		t.Fatal("a key outside the menu should cancel it")
+	}
+	if m.State.LineCursor != 1 {
+		t.Fatalf("the cancelling key did not run its own action: line=%d", m.State.LineCursor)
+	}
+
+	m.Update(KeyMsg{Key: "c"})
+	if !m.Update(KeyMsg{Key: "q"}) {
+		t.Fatal("q should still quit after cancelling the menu")
 	}
 }
 
@@ -94,6 +137,10 @@ func TestExpandWithoutCommentReportsInFooter(t *testing.T) {
 	svc, m := fixture(t)
 	svc.view.Comments = nil
 	m.State.Comments = nil
+	m.State.Focus = PaneContent
+	// c starts a file comment from the explorer, so the expand key only
+	// reaches the menu from the diff.
+	m.State.Focus = PaneContent
 	m.Update(KeyMsg{Key: "c"})
 	m.Update(KeyMsg{Key: "x"})
 	if m.State.Expanded != nil {

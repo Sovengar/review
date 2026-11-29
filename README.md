@@ -135,12 +135,18 @@ through the `review` service.
 
 Keys: `tab` scope · `t` commit hashes picker · `j`/`k` move · `J`/`K` hunk ·
 `{`/`}` file · `g`/`G` first/last line · `/` search · `[`/`]` comment ·
-`enter` open · `a` agent notes · `v` layout (stacked/split/none/auto) ·
-`c` comment menu (`c` line/hunk · `f` file · `x` expand · `esc` close) ·
+`enter` open · `v` view menu (`v` layout stacked/split/none/auto · `r` agent replies ·
+`esc` cancel) ·
+`c` comment menu (`c` line/hunk · `f` file · `x` expand · `esc` cancel) ·
 `e` explorer ·
 `E` $EDITOR · `C` comments overlay · `T` requirement tests overlay ·
-`x` delete ·
+`x` delete · `space` open/collapse thread ·
 `s` send · `q`/`esc` cancel. `review --help` prints the same table.
+
+The comment menu and the view menu are not overlays: pressing `c` or `v` in the
+diff swaps the keybind section for its own keys, and any key outside the menu cancels it and keeps its
+normal meaning. From the explorer `c` comments the whole file directly, because
+a file row has no line to anchor to.
 
 The commit hashes picker (`t`) lists the repository commits newest first with short
 hash, date and subject. `enter` reviews one commit. `space` marks a range
@@ -149,10 +155,14 @@ cursor. `esc` closes the picker without changing scope. The title shows the
 scope and the short commit ids. Comments anchor and reanchor against the `to`
 commit, so the usual comment, queue, send and bundle flow keeps working.
 
-Agent notes are comments with `--author agent`. They stay hidden until you
-press `a`, and a reply (`review comment add --parent <id>`) renders indented
-under the comment it answers. Both travel into the bundle: replies grouped under
-their root, agent notes in their own section.
+A comment and a reply differ by shape, not by authorship: a reply is
+`review comment add --parent <id>`, and either one can be written by the user
+or by the agent (`--author agent`). Navigation walks threads only, so a reply
+is never a stop of its own: the comments overlay counts it under its root
+(`space` opens the conversation) and the comment overlay shows the whole
+thread. Agent-authored comments stay hidden in the diff until you press `vr`;
+the overlays always list them. Both travel into the bundle, replies grouped
+under the root they answer with their author named on the reply heading.
 
 `review tui --task <id>` enables the `T` overlay: one row per ACCEPTANCE
 CRITERIA bullet of the tsk task, each with its verdict and the tests that pin

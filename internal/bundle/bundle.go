@@ -154,38 +154,29 @@ func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, con
 		return c
 	}
 
-	var userRoots, agentRoots []wire.Comment
+	var roots []wire.Comment
 	for _, c := range comments {
 		if c.ParentID != "" {
 			if _, ok := byID[c.ParentID]; ok {
 				continue
 			}
 		}
-		root := rootOf(c)
-		if authorOf(root) == wire.AuthorAgent {
-			agentRoots = append(agentRoots, root)
-		} else {
-			userRoots = append(userRoots, root)
-		}
+		roots = append(roots, rootOf(c))
 	}
 	// De-duplicate roots while preserving the sorted order.
-	dedupe := func(in []wire.Comment) []wire.Comment {
-		seen := map[string]bool{}
-		out := make([]wire.Comment, 0, len(in))
-		for _, c := range in {
-			key := c.ID
-			if key == "" {
-				key = c.Path + "\x00" + c.HunkFingerprint + "\x00" + fmt.Sprint(c.StartLine) + "\x00" + c.Body
-			}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, c)
+	seenRoots := map[string]bool{}
+	deduped := make([]wire.Comment, 0, len(roots))
+	for _, c := range roots {
+		key := c.ID
+		if key == "" {
+			key = c.Path + "\x00" + c.HunkFingerprint + "\x00" + fmt.Sprint(c.StartLine) + "\x00" + c.Body
 		}
-		return out
+		if seenRoots[key] {
+			continue
+		}
+		seenRoots[key] = true
+		deduped = append(deduped, c)
 	}
-	userRoots, agentRoots = dedupe(userRoots), dedupe(agentRoots)
 
 	var render func(c wire.Comment, depth int)
 	render = func(c wire.Comment, depth int) {
@@ -200,10 +191,12 @@ func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, con
 			default:
 				fmt.Fprintf(&b, "%s line %d-%d (scope: line, %s)\n\n", prefix, c.StartLine, c.EndLine, c.Side)
 			}
+			fmt.Fprintf(&b, "Author: **%s**\n\n", c.Author)
 		} else {
-			fmt.Fprintf(&b, "%s ↳ reply\n\n", prefix)
+			// A reply answers the comment above it: its author is the whole
+			// point of the line, so it is named once, in the heading.
+			fmt.Fprintf(&b, "%s ↳ %s reply\n\n", prefix, c.Author)
 		}
-		fmt.Fprintf(&b, "Author: **%s**\n\n", c.Author)
 		if c.State == wire.StateStale {
 			b.WriteString("*stale anchor — original location shown*\n\n")
 		}
@@ -230,14 +223,7 @@ func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, con
 			render(root, 0)
 		}
 	}
-	writeRoots(userRoots)
-	if len(agentRoots) > 0 {
-		if len(userRoots) > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString("## Agent notes\n\n")
-		writeRoots(agentRoots)
-	}
+	writeRoots(deduped)
 	return strings.TrimRight(b.String(), "\n") + "\n"
 }
 

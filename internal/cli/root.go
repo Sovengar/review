@@ -887,9 +887,11 @@ Cockpit keys:
   /              search the scope; enter jumps, n/N move, esc clears
   [ / ]          previous/next comment
   enter          open the selected file and focus the diff pane
-  a              toggle agent notes (hidden by default)
+  a              toggle agent replies (hidden by default)
+  space          expand thread (comments overlay)
   v              cycle the layout stacked -> split -> none (file) -> auto
-  c              open the comment menu: c line/hunk, f file, x expand, esc close
+  c              open the comment menu: c line/hunk, f file, x expand, esc cancel
+                 (from the explorer c comments the whole file at once)
   C              toggle the floating comments overlay
   e              toggle the explorer pane
   E              open $EDITOR at the current file and line

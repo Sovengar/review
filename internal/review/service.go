@@ -315,14 +315,14 @@ func (s *Service) ScopeToken(sp Scope) string {
 	return ""
 }
 
-// AgentNotesPref is the stored notes toggle for this session.
-func (s *Service) AgentNotesPref() bool { return s.Store.AgentNotes(s.Session) }
+// AgentRepliesPref is the stored agent-reply toggle for this session.
+func (s *Service) AgentRepliesPref() bool { return s.Store.AgentReplies(s.Session) }
 
-// SaveAgentNotesPref stores the notes toggle so a reopen keeps it.
-func (s *Service) SaveAgentNotesPref(on bool) error { return s.Store.SaveAgentNotes(s.Session, on) }
+// SaveAgentRepliesPref stores the reply toggle so a reopen keeps it.
+func (s *Service) SaveAgentRepliesPref(on bool) error { return s.Store.SaveAgentReplies(s.Session, on) }
 
 // CommentsToken is a cheap change token for this session's comments, so an
-// open cockpit can show a note the moment the agent writes it.
+// open cockpit can show a reply the moment the agent writes it.
 func (s *Service) CommentsToken() string {
 	comments, err := s.Store.ListComments(s.Session)
 	if err != nil || len(comments) == 0 {

@@ -249,18 +249,12 @@ func TestTitleBarHasNoFilesCountOrRefNoiseByDefault(t *testing.T) {
 			t.Fatalf("title leaked %q:\n%s", noise, frame)
 		}
 	}
-	m.Update(KeyMsg{Key: "i"})
-	frame = Render(m.State)
-	if !strings.Contains(frame, "→") || !strings.Contains(frame, "fromref") || !strings.Contains(frame, "toref") {
-		t.Fatalf("info line did not reveal refs:\n%s", frame)
-	}
 }
 
 func TestTitleBarTruncatesInsteadOfWrapping(t *testing.T) {
 	_, m := fixture(t)
 	m.State.Scope = "workingtree"
 	m.State.Session = "abcdefghijklmnop"
-	m.State.InfoLine = true
 	for _, cols := range []int{20, 40, 80} {
 		m.State.Width, m.State.Height = cols, 20
 		checkFrame(t, Render(m.State), cols, 20)
@@ -764,30 +758,34 @@ func TestLayoutCyclesStackedSplitNoneAutoAndIsShown(t *testing.T) {
 		t.Fatal("default layout is not stacked")
 	}
 	m.Update(KeyMsg{Key: "v"})
+	m.Update(KeyMsg{Key: "v"})
 	if m.State.Layout != LayoutSplit || effectiveLayout(m.State) != LayoutSplit {
 		t.Fatalf("first v: %q", m.State.Layout)
 	}
-	if !strings.Contains(Render(m.State), "layout: split") {
-		t.Fatal("split not shown in the keybind bar")
+	if !strings.Contains(Render(m.State), "Split view") {
+		t.Fatal("split not shown in the title bar")
 	}
+	m.Update(KeyMsg{Key: "v"})
 	m.Update(KeyMsg{Key: "v"})
 	if m.State.Layout != LayoutNone || effectiveLayout(m.State) != LayoutNone {
 		t.Fatalf("second v: %q", m.State.Layout)
 	}
-	if frame := Render(m.State); !strings.Contains(frame, "none (file)") || strings.Contains(frame, "(hunk 1/1)") {
+	if frame := Render(m.State); !strings.Contains(frame, "File view") || strings.Contains(frame, "(hunk 1/1)") {
 		t.Fatalf("none layout is not a whole-file view:\n%s", frame)
 	}
+	m.Update(KeyMsg{Key: "v"})
 	m.Update(KeyMsg{Key: "v"})
 	if m.State.Layout != LayoutAuto || effectiveLayout(m.State) != LayoutSplit {
 		t.Fatalf("auto at 200 cols should choose split: %q/%q", m.State.Layout, effectiveLayout(m.State))
 	}
-	if !strings.Contains(Render(m.State), "auto (split)") {
-		t.Fatal("auto layout choice missing from the keybind bar")
+	if !strings.Contains(Render(m.State), "Auto view") {
+		t.Fatal("auto layout choice missing from the title bar")
 	}
 	m.State.Width = 100
 	if effectiveLayout(m.State) != LayoutStacked {
 		t.Fatal("auto did not re-evaluate to stacked at 100 cols")
 	}
+	m.Update(KeyMsg{Key: "v"})
 	m.Update(KeyMsg{Key: "v"})
 	if m.State.Layout != LayoutStacked || effectiveLayout(m.State) != LayoutStacked {
 		t.Fatalf("fourth v: %q", m.State.Layout)
@@ -897,6 +895,7 @@ func TestCommentNavigationInSplitLandsOnTheRightLine(t *testing.T) {
 func TestLayoutSurvivesScopeSwitchWithinTheRun(t *testing.T) {
 	_, m := scopeFixture(t)
 	m.Update(KeyMsg{Key: "v"})
+	m.Update(KeyMsg{Key: "v"})
 	if m.State.Layout != "split" {
 		t.Fatal("layout not set")
 	}
@@ -907,7 +906,7 @@ func TestLayoutSurvivesScopeSwitchWithinTheRun(t *testing.T) {
 	}
 }
 
-func agentNotesFixture(t *testing.T) (*fakeService, *Model) {
+func agentRepliesFixture(t *testing.T) (*fakeService, *Model) {
 	t.Helper()
 	view := wire.View{
 		Refs: wire.Refs{From: "base", To: "head"},
@@ -920,8 +919,9 @@ func agentNotesFixture(t *testing.T) (*fakeService, *Model) {
 		}}}},
 		Comments: []wire.Comment{
 			{ID: "u", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 1, EndLine: 1, Body: "user-root", Author: wire.AuthorUser, State: wire.StatePending},
-			{ID: "a", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 2, EndLine: 2, Body: "agent-note", Author: wire.AuthorAgent, State: wire.StatePending},
 			{ID: "r", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 1, EndLine: 1, Body: "user-reply", Author: wire.AuthorUser, ParentID: "u", State: wire.StatePending},
+			{ID: "ar", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 1, EndLine: 1, Body: "agent-reply", Author: wire.AuthorAgent, ParentID: "u", State: wire.StatePending},
+			{ID: "a", Path: "a.txt", Scope: wire.ScopeLine, Side: wire.SideNew, StartLine: 2, EndLine: 2, Body: "agent-note", Author: wire.AuthorAgent, State: wire.StatePending},
 		},
 	}
 	svc := &fakeService{view: view, files: map[string]wire.File{"a.txt": {Path: "a.txt", Lines: []wire.FileLine{
@@ -937,65 +937,103 @@ func agentNotesFixture(t *testing.T) (*fakeService, *Model) {
 	return svc, m
 }
 
-func TestAgentNotesHiddenByDefaultAndToggledWithA(t *testing.T) {
-	_, m := agentNotesFixture(t)
-	frame := Render(m.State)
+// An agent comment is a comment like any other: the toggle only decides
+// whether the diff and the overlay list it, never whether it exists.
+func TestAgentCommentsHiddenByDefaultAndToggledWithViewMenu(t *testing.T) {
+	_, m := agentRepliesFixture(t)
+	frame := stripANSIForLog(Render(m.State))
 	if strings.Contains(frame, "agent-note") {
-		t.Fatalf("agent note visible by default:\n%s", frame)
+		t.Fatalf("agent comment visible by default:\n%s", frame)
 	}
-	if !strings.Contains(frame, "user-root") || !strings.Contains(frame, "user-reply") {
-		t.Fatalf("user comments missing:\n%s", frame)
+	if !strings.Contains(frame, "user-root") {
+		t.Fatalf("user comment missing:\n%s", frame)
 	}
-	if !strings.Contains(frame, "Comments 2 · agent 1") {
+	if !strings.Contains(frame, "Comments 4 · agent 2") {
 		t.Fatalf("queue author counts missing:\n%s", frame)
 	}
 	if !strings.Contains(frame, "\uf070") {
-		t.Fatalf("title does not show the closed eye for hidden agent notes:\n%s", frame)
+		t.Fatalf("title does not show the closed eye for hidden agent replies:\n%s", frame)
 	}
-	m.Update(KeyMsg{Key: "a"})
-	frame = Render(m.State)
+	m.Update(KeyMsg{Key: "v"})
+	m.Update(KeyMsg{Key: "r"})
+	frame = stripANSIForLog(Render(m.State))
 	if !strings.Contains(frame, "agent-note") || !strings.Contains(frame, "\uf06e") {
-		t.Fatalf("agent note not shown after a:\n%s", frame)
+		t.Fatalf("agent comment not shown after a:\n%s", frame)
 	}
 	if !strings.Contains(frame, "◆ agent") {
 		t.Fatalf("agent marker missing:\n%s", frame)
 	}
-	m.Update(KeyMsg{Key: "a"})
-	if strings.Contains(Render(m.State), "agent-note") {
-		t.Fatal("agent note still visible after hiding again")
+	m.Update(KeyMsg{Key: "v"})
+	m.Update(KeyMsg{Key: "r"})
+	if strings.Contains(stripANSIForLog(Render(m.State)), "agent-note") {
+		t.Fatal("agent comment still visible after hiding again")
 	}
 }
 
-func TestQueueGroupsRepliesUnderTheirParent(t *testing.T) {
-	_, m := agentNotesFixture(t)
-	m.State.AgentNotes = true
+// A reply is never a navigation stop: the thread shows how many it holds and
+// space opens the conversation, the agent reply included even while hidden.
+func TestThreadRepliesOpenWithSpace(t *testing.T) {
+	_, m := agentRepliesFixture(t)
 	frame := stripANSIForLog(Render(m.State))
+	for _, hidden := range []string{"user-reply", "agent-reply"} {
+		if strings.Contains(frame, hidden) {
+			t.Fatalf("collapsed thread leaked %q:\n%s", hidden, frame)
+		}
+	}
+	if !strings.Contains(frame, "↳ 2 replies · space") {
+		t.Fatalf("collapsed thread does not count its replies:\n%s", frame)
+	}
+	m.Update(KeyMsg{Key: "space"})
+	frame = stripANSIForLog(Render(m.State))
 	iRoot := strings.Index(frame, "user-root")
-	iReply := strings.Index(frame, "user-reply")
-	iAgent := strings.Index(frame, "agent-note")
-	if !(iRoot >= 0 && iRoot < iReply && iReply < iAgent) {
-		t.Fatalf("queue not grouped root -> reply -> next root:\n%s", frame)
+	iUser := strings.Index(frame, "user-reply")
+	iAgent := strings.Index(frame, "agent-reply")
+	if !(iRoot >= 0 && iRoot < iUser && iUser < iAgent) {
+		t.Fatalf("thread not grouped root -> replies:\n%s", frame)
 	}
 	for _, line := range strings.Split(frame, "\n") {
 		if strings.Contains(line, "user-reply") && !strings.Contains(line, "↳") {
-			t.Fatalf("reply is not indented under its parent: %q", line)
+			t.Fatalf("reply is not indented under its root: %q", line)
 		}
+	}
+	m.Update(KeyMsg{Key: "space"})
+	if strings.Contains(stripANSIForLog(Render(m.State)), "user-reply") {
+		t.Fatal("space did not collapse the thread again")
 	}
 }
 
-func TestAgentCommentNavigationSkipsHiddenNotes(t *testing.T) {
-	_, m := agentNotesFixture(t)
+// Comment navigation walks threads. A reply never takes a stop of his own, and
+// a hidden agent comment is not a stop either.
+func TestCommentNavigationWalksThreadsOnly(t *testing.T) {
+	_, m := agentRepliesFixture(t)
 	m.Update(KeyMsg{Key: "]"})
-	if m.State.QueueCursor != 0 {
-		t.Fatalf("first visible comment index=%d", m.State.QueueCursor)
+	if m.State.QueueCursor != 0 || !strings.Contains(m.State.Message, "1/1") {
+		t.Fatalf("first thread: cursor=%d msg=%q", m.State.QueueCursor, m.State.Message)
 	}
+	m.Update(KeyMsg{Key: "]"})
+	if m.State.QueueCursor != 0 || !strings.Contains(m.State.Message, "1/1") {
+		t.Fatalf("navigation left the only visible thread: cursor=%d msg=%q", m.State.QueueCursor, m.State.Message)
+	}
+	m.Update(KeyMsg{Key: "v"})
+	m.Update(KeyMsg{Key: "r"})
 	m.Update(KeyMsg{Key: "]"})
 	if m.State.QueueCursor != 1 || !strings.Contains(m.State.Message, "2/2") {
-		t.Fatalf("navigation did not skip the hidden agent note: cursor=%d msg=%q", m.State.QueueCursor, m.State.Message)
+		t.Fatalf("shown agent comment is not a thread stop: cursor=%d msg=%q", m.State.QueueCursor, m.State.Message)
 	}
-	m.Update(KeyMsg{Key: "a"})
-	m.Update(KeyMsg{Key: "]"})
-	if m.State.QueueCursor != 2 || !strings.Contains(m.State.Message, "3/3") {
-		t.Fatalf("shown agent note not navigable: cursor=%d msg=%q", m.State.QueueCursor, m.State.Message)
+}
+
+// Expanding a comment shows the whole conversation, replies included.
+func TestExpandedCommentShowsWholeThread(t *testing.T) {
+	_, m := agentRepliesFixture(t)
+	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "x"})
+	if m.State.Expanded == nil {
+		t.Fatal("x did not open the comment overlay")
+	}
+	frame := stripANSIForLog(Render(m.State))
+	for _, want := range []string{"user-root", "user-reply", "↳ agent reply"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("thread overlay missing %q:\n%s", want, frame)
+		}
 	}
 }

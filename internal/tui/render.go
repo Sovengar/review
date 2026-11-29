@@ -80,9 +80,6 @@ func Render(s State) string {
 	if !s.HiddenQueue {
 		overlayComments(s, body, cols, bodyH, t)
 	}
-	if s.SubmenuOpen {
-		overlaySubmenu(body, cols, bodyH, t)
-	}
 	if s.PickerOpen {
 		overlayPicker(s, body, cols, bodyH, t)
 	}
@@ -230,29 +227,6 @@ func overlayPicker(s State, body []string, cols, bodyH int, t theme) {
 	}
 }
 
-// overlaySubmenu places the comment menu over the body. It lists the keys that
-// start a comment and their scope, so c never has to guess one.
-func overlaySubmenu(body []string, cols, bodyH int, t theme) []string {
-	entries := commentSubmenuEntries()
-	lines := make([]string, 0, len(entries))
-	for _, e := range entries {
-		lines = append(lines, " "+fit(e.key, 3)+"  "+e.desc)
-	}
-	w := 32
-	if w > cols-2 {
-		w = cols - 2
-	}
-	if w < 12 {
-		w = 12
-	}
-	h := len(lines) + 2
-	if h > bodyH {
-		h = bodyH
-	}
-	placeBox(paneBoxTitle(lines, w, h, true, "Comment", t), body, cols, bodyH)
-	return body
-}
-
 // placeBox copies a rendered box onto the body rows, centred, without touching
 // the panes underneath its edges.
 func placeBox(box []string, body []string, cols, bodyH int) {
@@ -273,10 +247,12 @@ func placeBox(box []string, body []string, cols, bodyH int) {
 	}
 }
 
-// overlayCommentDetail shows one comment with its whole body, wrapped. Long
-// bodies are cut at the box bottom; the overlay never shrinks a pane.
+// overlayCommentDetail shows one comment with its whole conversation: the
+// comment itself and every reply under it, the agent's included. Long bodies
+// are cut at the box bottom; the overlay never shrinks a pane.
 func overlayCommentDetail(s State, body []string, cols, bodyH int, t theme) {
-	c := *s.Expanded
+	root := *s.Expanded
+	thread := append([]wire.Comment{root}, repliesUnder(s.Comments, root.ID)...)
 	w := cols - 8
 	if w > 90 {
 		w = 90
@@ -297,20 +273,41 @@ func overlayCommentDetail(s State, body []string, cols, bodyH int, t theme) {
 	if h > bodyH {
 		h = bodyH
 	}
-	scope := commentScope(c)
-	loc := fmt.Sprintf("%s:%d", c.Path, c.StartLine)
+	scope := commentScope(root)
+	loc := fmt.Sprintf("%s:%d", root.Path, root.StartLine)
 	if scope == wire.ScopeFile {
-		loc = c.Path
+		loc = root.Path
 	}
-	head := fmt.Sprintf(" [%s] %s · %s", c.State, scope, loc)
-	if c.ParentID != "" {
-		head += " · reply"
+	lines := make([]string, 0, len(thread)*3)
+	for i, c := range thread {
+		var head string
+		if i == 0 {
+			head = fmt.Sprintf(" [%s] %s · %s", c.State, scope, loc)
+			if isReply(c) {
+				head += " · reply"
+			}
+			head = fit(head, w-4)
+		} else {
+			head = fit(fmt.Sprintf(" ↳ %s reply", commentAuthor(c)), w-4)
+			if isAgentComment(c) {
+				head = t.fg(cAgent).Render(head)
+			} else {
+				head = t.fg(cBorder).Render(head)
+			}
+		}
+		lines = append(lines, head, "")
+		for _, line := range wrapEditorText(c.Body, w-4) {
+			lines = append(lines, line)
+		}
+		if i < len(thread)-1 {
+			lines = append(lines, "")
+		}
 	}
-	lines := []string{fit(head, w-4), ""}
-	for _, line := range wrapEditorText(c.Body, w-4) {
-		lines = append(lines, line)
+	title := "Comment"
+	if len(thread) > 1 {
+		title = fmt.Sprintf("Thread · %d replies", len(thread)-1)
 	}
-	box := paneBoxTitle(lines, w, h, true, "Comment", t)
+	box := paneBoxTitle(lines, w, h, true, title, t)
 	placeBox(box, body, cols, bodyH)
 }
 
@@ -414,7 +411,7 @@ func normaliseFrame(lines []string, cols, rows int) string {
 }
 
 // renderTitleBar builds one segmented bar: a coloured scope chip, the scope
-// totals, the layout, the notes toggle and then whatever status the cockpit has
+// totals, the layout, the replies toggle and then whatever status the cockpit has
 // to report. The session id is not status: it sits alone at the right edge.
 // Segments are styled before the join, so no inner reset can cancel the style
 // of what follows.
@@ -425,7 +422,7 @@ func renderTitleBar(s State, cols int, t theme) string {
 		parts = append(parts, t.bold(cAdd).Render(fmt.Sprintf("+%d", add))+" "+t.bold(cDel).Render(fmt.Sprintf("-%d", del)))
 	}
 	parts = append(parts, t.fg(cBorder).Render("layout ")+t.fg(cText).Render(layoutSegment(s)))
-	parts = append(parts, notesSegment(s, t))
+	parts = append(parts, repliesSegment(s, t))
 	if s.SearchEditing {
 		parts = append(parts, t.fg(cQueue).Render("/"+s.SearchInput+"▏"))
 	} else if s.SearchActive {
@@ -568,15 +565,15 @@ func layoutLabel(layout string) string {
 	}
 }
 
-// notesSegment is the agent-notes toggle: an open eye when agent comments are
-// shown, a struck-through eye when they are hidden. The icon carries the state
-// so the bar does not need the word "hidden".
-func notesSegment(s State, t theme) string {
-	icon, color := "", cAdd
-	if !s.AgentNotes {
-		icon, color = "", cBorder
+// repliesSegment is the agent-reply toggle: an open eye when agent-authored
+// comments are shown in the diff, a struck-through eye when they are hidden.
+// The icon carries the state so the bar does not need the word "hidden".
+func repliesSegment(s State, t theme) string {
+	icon, color := "\uf06e", cAdd
+	if !s.AgentReplies {
+		icon, color = "\uf070", cBorder
 	}
-	return t.fg(cBorder).Render("notes ") + t.fg(color).Render(icon)
+	return t.fg(cBorder).Render("replies ") + t.fg(color).Render(icon)
 }
 
 type keybind struct {
@@ -617,22 +614,22 @@ func keybindContextEntriesNoTests(s State) []keybind {
 			{"j/k", "move"}, {"enter", "open"}, {"esc", "back"}, {"{/}", "file"},
 			{"e", "explorer"},
 			{"E", "edit"}, {"C", "comments"}, {"i", "info"}, {"/ n/N", "search"},
-			{"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
+			{"v", "layout"}, {"tab", "scope"}, {"a", "replies"},
 		}
 	case s.Focus == PaneQueue:
 		return []keybind{
-			{"j/k", "move"}, {"enter", "jump"}, {"esc", "close"}, {"x", "delete"},
+			{"j/k", "move"}, {"enter", "jump"}, {"space", "thread"}, {"esc", "close"}, {"x", "delete"},
 			{"C", "comments"},
 			{"e", "explorer"}, {"E", "edit"}, {"i", "info"}, {"/ n/N", "search"},
-			{"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
+			{"v", "layout"}, {"tab", "scope"}, {"a", "replies"},
 		}
 	default:
 		return []keybind{
 			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"pgup/pgdn", "10 lines"}, {"c", "comment"}, {"C", "comments"},
-			{"[/]", "note"}, {"E", "edit"}, {"x", "del"},
+			{"[/]", "comment"}, {"E", "edit"}, {"x", "del"},
 			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"}, {"esc", "back"},
 			{"i", "info"},
-			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
+			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "scope"}, {"a", "replies"},
 		}
 	}
 }
@@ -726,7 +723,7 @@ func keybindTitle(s State) string {
 	case s.Expanded != nil:
 		return "Keys · Comment detail"
 	case s.SubmenuOpen:
-		return "Keys · Comment"
+		return "Keys · Comment menu"
 	case s.PickerOpen:
 		return "Keys · Commit hashes"
 	case s.Editor:
@@ -994,7 +991,7 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if innerH < 1 {
 		innerH = 1
 	}
-	visible := orderedComments(s)
+	visible := visibleComments(s)
 	commentCount := 0
 	for _, c := range visible {
 		if c.Path == s.File.Path {
@@ -1588,18 +1585,104 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 }
 
 func queueTitle(s State) string {
-	user, agent := 0, 0
+	total, agent := 0, 0
 	for _, c := range s.Comments {
+		total++
 		if isAgentComment(c) {
 			agent++
-		} else {
-			user++
 		}
 	}
 	if agent > 0 {
-		return fmt.Sprintf("Comments %d · agent %d", user, agent)
+		return fmt.Sprintf("Comments %d · agent %d", total, agent)
 	}
-	return fmt.Sprintf("Comments %d", user)
+	return fmt.Sprintf("Comments %d", total)
+}
+
+// queueRow is one rendered line of the comments overlay. root is the thread
+// index the row belongs to, so scrolling follows the cursor thread even when
+// its replies are expanded below it.
+type queueRow struct {
+	text string
+	root int
+}
+
+// commentAuthor names who wrote the comment or reply.
+func commentAuthor(c wire.Comment) string {
+	if c.Author == "" {
+		return wire.AuthorUser
+	}
+	return c.Author
+}
+
+// firstLine keeps one comment body on one row.
+func firstLine(body string) string {
+	if i := strings.IndexByte(body, '\n'); i >= 0 {
+		return body[:i]
+	}
+	return body
+}
+
+func commentStateColor(c wire.Comment) string {
+	switch c.State {
+	case wire.StateStale:
+		return cStale
+	case wire.StateSent, wire.StateResolved:
+		return cSent
+	}
+	if isAgentComment(c) {
+		return cAgent
+	}
+	return cPending
+}
+
+// queueLine renders one comment row, root or reply, with its author marker.
+func queueLine(c wire.Comment, cursor, reply bool, t theme) string {
+	marker := "  "
+	if cursor {
+		marker = t.fg(cMarker).Render("▸ ")
+	}
+	indent, arrow := "", ""
+	if reply {
+		indent, arrow = "  ", "↳ "
+	}
+	loc := fmt.Sprintf("%s:%d", c.Path, c.StartLine)
+	if commentScope(c) == wire.ScopeFile {
+		loc = c.Path
+	}
+	line := marker + indent + arrow + t.fg(commentStateColor(c)).Render("["+c.State+"]") +
+		t.fg(cDim).Render(" ["+commentScope(c)+"] ") + t.fg(cText).Render(loc) +
+		t.fg(cAgent).Render(" ◆ "+commentAuthor(c))
+	if c.Body != "" {
+		line += t.fg(cDim).Render(" " + firstLine(c.Body))
+	}
+	return line
+}
+
+// queueRows builds the overlay rows: one root row per thread, plus either its
+// expanded replies or a collapsed reply count. Replies are read here or in the
+// comment overlay, never as navigation stops of their own.
+func queueRows(s State, t theme) []queueRow {
+	roots := threadRoots(s)
+	rows := make([]queueRow, 0, len(roots))
+	for i, root := range roots {
+		rows = append(rows, queueRow{text: queueLine(root, i == s.QueueCursor, false, t), root: i})
+		replies := repliesUnder(s.Comments, root.ID)
+		if len(replies) == 0 {
+			continue
+		}
+		if s.OpenThread == root.ID {
+			for _, r := range replies {
+				rows = append(rows, queueRow{text: queueLine(r, false, true, t), root: i})
+			}
+			continue
+		}
+		count := fmt.Sprintf("↳ %d replies · space", len(replies))
+		if len(replies) == 1 {
+			count = "↳ 1 reply · space"
+		}
+		rows = append(rows, queueRow{text: "    " + t.fg(cDim).Render(count), root: i})
+	}
+	return rows
 }
 
 func renderQueuePane(s State, w, h int, t theme) []string {
@@ -1607,62 +1690,29 @@ func renderQueuePane(s State, w, h int, t theme) []string {
 	if innerH < 1 {
 		innerH = 1
 	}
-	entries := queueComments(s)
+	rows := queueRows(s, t)
 	content := make([]string, 0, innerH)
-	visible := innerH
-	scroll := 0
-	if visible > 0 {
-		scroll = s.QueueCursor - visible/2
+	if len(rows) == 0 {
+		content = append(content, t.fg(cDim).Render("(no comments)"))
+	}
+	// Scroll by row so the cursor thread and its expanded replies stay near
+	// the middle of the pane.
+	cursorRow := 0
+	for i, r := range rows {
+		if r.root == s.QueueCursor {
+			cursorRow = i
+			break
+		}
+	}
+	scroll := cursorRow - innerH/2
+	if max := len(rows) - innerH; scroll > max {
+		scroll = max
 	}
 	if scroll < 0 {
 		scroll = 0
 	}
-	if max := len(entries) - visible; max > 0 && scroll > max {
-		scroll = max
-	}
-	if len(entries) == 0 {
-		content = append(content, t.fg(cDim).Render("(no comments)"))
-	}
-	for i := scroll; i < len(entries) && len(content) < innerH; i++ {
-		e := entries[i]
-		c := e.c
-		cursor := "  "
-		if i == s.QueueCursor {
-			cursor = t.fg(cMarker).Render("▸ ")
-		}
-		badge := "[" + c.State + "]"
-		color := cPending
-		switch c.State {
-		case "stale":
-			color = cStale
-		case "sent", "resolved":
-			color = cSent
-		}
-		if isAgentComment(c) {
-			color = cAgent
-		}
-		scope := c.Scope
-		if scope == "" {
-			scope = wire.ScopeLine
-		}
-		loc := fmt.Sprintf("%s:%d", c.Path, c.StartLine)
-		if scope == wire.ScopeFile {
-			loc = c.Path
-		}
-		indent := strings.Repeat("  ", e.depth)
-		reply := ""
-		if e.depth > 0 {
-			reply = "↳ "
-		}
-		line := cursor + indent + reply + t.fg(color).Render(badge) + t.fg(cDim).Render(" ["+scope+"] ") +
-			t.fg(cText).Render(loc)
-		if c.Author == wire.AuthorAgent {
-			line += t.fg(cAgent).Render(" ◆ agent")
-		}
-		if c.Body != "" {
-			line += t.fg(cDim).Render(" " + c.Body)
-		}
-		content = append(content, line)
+	for i := scroll; i < len(rows) && len(content) < innerH; i++ {
+		content = append(content, rows[i].text)
 	}
 	return paneBoxTitle(content, w, h, s.Focus == PaneQueue, queueTitle(s), t)
 }
@@ -1739,7 +1789,7 @@ func inlineComments(s State, path string, line int, side string, t theme) string
 		return ""
 	}
 	var out string
-	for _, c := range orderedComments(s) {
+	for _, c := range visibleComments(s) {
 		if !matchesComment(c, path, line, side) {
 			continue
 		}
@@ -1757,7 +1807,7 @@ func hunkComments(s State, path, fingerprint string) []wire.Comment {
 		return nil
 	}
 	var out []wire.Comment
-	for _, c := range orderedComments(s) {
+	for _, c := range visibleComments(s) {
 		if c.Path == path && commentScope(c) == wire.ScopeHunk && c.HunkFingerprint == fingerprint {
 			out = append(out, c)
 		}
@@ -1770,7 +1820,7 @@ func fileComments(s State, path string) []wire.Comment {
 		return nil
 	}
 	var out []wire.Comment
-	for _, c := range orderedComments(s) {
+	for _, c := range visibleComments(s) {
 		if c.Path == path && commentScope(c) == wire.ScopeFile {
 			out = append(out, c)
 		}
@@ -1784,6 +1834,9 @@ func commentBadge(c wire.Comment, t theme) string {
 		marker, color = "⚠", cStale
 	} else if isAgentComment(c) {
 		marker, color = "◆", cAgent
+	}
+	if isReply(c) {
+		marker = "↳ " + marker
 	}
 	body := c.Body
 	if i := strings.IndexByte(body, '\n'); i >= 0 {

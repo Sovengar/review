@@ -53,8 +53,8 @@ func TestColoredPaneContentKeepsBorderColour(t *testing.T) {
 	m.LoadSelection()
 
 	cases := map[string]State{
-		"file header":       m.State,
-		"agent notes shown": func() State { s := m.State; s.AgentNotes = true; return s }(),
+		"file header":         m.State,
+		"agent replies shown": func() State { s := m.State; s.AgentReplies = true; return s }(),
 		"comments overlay": func() State {
 			s := m.State
 			s.HiddenQueue = false

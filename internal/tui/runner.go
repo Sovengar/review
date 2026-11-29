@@ -25,6 +25,44 @@ const (
 	showCursor     = "\x1b[?25h"
 )
 
+// pickSize merges the sizes reported by every tty the cockpit can reach. The
+// smallest value wins, because a frame bigger than the tty that paints it wraps
+// every line: the screen then repeats rows, clips the top and looks corrupted.
+func pickSize(sizes [][2]int) (int, int) {
+	w, h := 0, 0
+	for _, s := range sizes {
+		if s[0] <= 0 || s[1] <= 0 {
+			continue
+		}
+		if w == 0 || s[0] < w {
+			w = s[0]
+		}
+		if h == 0 || s[1] < h {
+			h = s[1]
+		}
+	}
+	return w, h
+}
+
+// querySize asks every tty the cockpit can reach. stdout is the surface that
+// gets painted, stdin is where the keys come from, /dev/tty covers a redirected
+// stdio, and a wrapper can size each of them differently.
+func querySize() (int, int) {
+	var sizes [][2]int
+	for _, f := range []*os.File{os.Stdout, os.Stderr, os.Stdin} {
+		if w, h, err := term.GetSize(f.Fd()); err == nil {
+			sizes = append(sizes, [2]int{w, h})
+		}
+	}
+	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		if w, h, err := term.GetSize(tty.Fd()); err == nil {
+			sizes = append(sizes, [2]int{w, h})
+		}
+		_ = tty.Close()
+	}
+	return pickSize(sizes)
+}
+
 func printInputClosed() {
 	fmt.Fprintln(os.Stderr, "review: input closed; no handoff written (cancel)")
 }
@@ -104,7 +142,7 @@ func run(svc Service, session string, scope review.Scope, handoffPath, delivery 
 
 	m.State.Color = colorEnabled()
 	setColorProfile(m.State.Color)
-	if w, h, err := term.GetSize(uintptr(fd)); err == nil {
+	if w, h := querySize(); w > 0 && h > 0 {
 		m.State.Width, m.State.Height = w, h
 	}
 
@@ -123,8 +161,11 @@ func run(svc Service, session string, scope review.Scope, handoffPath, delivery 
 
 	fmt.Fprint(os.Stdout, enterAltScreen+hideCursor+"\x1b[2J")
 	draw := func() {
-		if w, h, err := term.GetSize(uintptr(fd)); err == nil && w > 0 && h > 0 {
+		if w, h := querySize(); w > 0 && h > 0 && (w != m.State.Width || h != m.State.Height) {
 			m.State.Width, m.State.Height = w, h
+			// The frame has to fill the new screen exactly, so wipe the old one:
+			// rows painted at the previous width would survive as ghosts.
+			fmt.Fprint(os.Stdout, "\x1b[2J")
 		}
 		fmt.Fprint(os.Stdout, "\x1b[H"+m.View())
 	}

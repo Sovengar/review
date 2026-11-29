@@ -74,8 +74,15 @@ func flattenTree(root *treeNode) []treeRow {
 	walk = func(n *treeNode, depth int) {
 		for _, c := range n.children {
 			if c.dir {
-				rows = append(rows, treeRow{label: c.name + "/", path: c.path, depth: depth, dir: true, entryIndex: -1})
-				walk(c, depth+1)
+				// A directory that only leads to another directory shows as one
+				// row ("internal/ui/"), not as a chain of single-child rows.
+				label, dir := c.name+"/", c
+				for len(dir.children) == 1 && dir.children[0].dir {
+					dir = dir.children[0]
+					label += dir.name + "/"
+				}
+				rows = append(rows, treeRow{label: label, path: dir.path, depth: depth, dir: true, entryIndex: -1})
+				walk(dir, depth+1)
 				continue
 			}
 			// The tree already shows the directory chain in its own rows, so a
@@ -114,4 +121,28 @@ func treeDisplay(s State) ([]treeRow, int) {
 		}
 	}
 	return rows, selected
+}
+
+// fileRowOrder lists the explorer file rows in display order as indexes into
+// View.Files. Arrow keys follow the tree, not the git path order, so a file
+// rendered at the bottom is reachable by moving down.
+func fileRowOrder(s State) []int {
+	rows, _ := treeDisplay(s)
+	order := make([]int, 0, len(rows))
+	for _, r := range rows {
+		if !r.dir {
+			order = append(order, r.entryIndex)
+		}
+	}
+	return order
+}
+
+// rowPos returns the position of cursor inside order, or -1.
+func rowPos(order []int, cursor int) int {
+	for i, idx := range order {
+		if idx == cursor {
+			return i
+		}
+	}
+	return -1
 }

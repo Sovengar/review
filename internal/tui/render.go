@@ -80,11 +80,17 @@ func Render(s State) string {
 	if !s.HiddenQueue {
 		overlayComments(s, body, cols, bodyH, t)
 	}
+	if s.SubmenuOpen {
+		overlaySubmenu(body, cols, bodyH, t)
+	}
 	if s.PickerOpen {
 		overlayPicker(s, body, cols, bodyH, t)
 	}
 	if s.ShowCoverage {
 		overlayCoverage(s, body, cols, bodyH, t)
+	}
+	if s.Expanded != nil {
+		overlayCommentDetail(s, body, cols, bodyH, t)
 	}
 
 	lines := make([]string, 0, rows)
@@ -222,6 +228,90 @@ func overlayPicker(s State, body []string, cols, bodyH int, t theme) {
 		right := ansi.TruncateLeft(body[row], x+ansi.StringWidth(line), "")
 		body[row] = fit(left+line+right, cols)
 	}
+}
+
+// overlaySubmenu places the comment menu over the body. It lists the keys that
+// start a comment and their scope, so c never has to guess one.
+func overlaySubmenu(body []string, cols, bodyH int, t theme) []string {
+	entries := commentSubmenuEntries()
+	lines := make([]string, 0, len(entries))
+	for _, e := range entries {
+		lines = append(lines, " "+fit(e.key, 3)+"  "+e.desc)
+	}
+	w := 32
+	if w > cols-2 {
+		w = cols - 2
+	}
+	if w < 12 {
+		w = 12
+	}
+	h := len(lines) + 2
+	if h > bodyH {
+		h = bodyH
+	}
+	placeBox(paneBoxTitle(lines, w, h, true, "Comment", t), body, cols, bodyH)
+	return body
+}
+
+// placeBox copies a rendered box onto the body rows, centred, without touching
+// the panes underneath its edges.
+func placeBox(box []string, body []string, cols, bodyH int) {
+	if len(box) == 0 {
+		return
+	}
+	w := ansi.StringWidth(box[0])
+	x := maxInt(0, (cols-w)/2)
+	y := maxInt(0, (bodyH-len(box))/2)
+	for i, line := range box {
+		row := y + i
+		if row < 0 || row >= len(body) {
+			continue
+		}
+		left := ansi.Truncate(body[row], x, "")
+		right := ansi.TruncateLeft(body[row], x+ansi.StringWidth(line), "")
+		body[row] = fit(left+line+right, cols)
+	}
+}
+
+// overlayCommentDetail shows one comment with its whole body, wrapped. Long
+// bodies are cut at the box bottom; the overlay never shrinks a pane.
+func overlayCommentDetail(s State, body []string, cols, bodyH int, t theme) {
+	c := *s.Expanded
+	w := cols - 8
+	if w > 90 {
+		w = 90
+	}
+	if w < 20 {
+		w = 20
+	}
+	if w > cols-2 {
+		w = cols - 2
+	}
+	h := bodyH - 2
+	if h > 20 {
+		h = 20
+	}
+	if h < 4 {
+		h = 4
+	}
+	if h > bodyH {
+		h = bodyH
+	}
+	scope := commentScope(c)
+	loc := fmt.Sprintf("%s:%d", c.Path, c.StartLine)
+	if scope == wire.ScopeFile {
+		loc = c.Path
+	}
+	head := fmt.Sprintf(" [%s] %s · %s", c.State, scope, loc)
+	if c.ParentID != "" {
+		head += " · reply"
+	}
+	lines := []string{fit(head, w-4), ""}
+	for _, line := range wrapEditorText(c.Body, w-4) {
+		lines = append(lines, line)
+	}
+	box := paneBoxTitle(lines, w, h, true, "Comment", t)
+	placeBox(box, body, cols, bodyH)
 }
 
 func pickerShort(short string) string {
@@ -504,6 +594,15 @@ func keybindContextEntries(s State) []keybind {
 
 func keybindContextEntriesNoTests(s State) []keybind {
 	switch {
+	case s.Expanded != nil:
+		return []keybind{{"esc", "close"}}
+	case s.SubmenuOpen:
+		entries := commentSubmenuEntries()
+		out := make([]keybind, 0, len(entries))
+		for _, e := range entries {
+			out = append(out, keybind{e.key, e.desc})
+		}
+		return out
 	case s.PickerOpen:
 		return []keybind{
 			{"j/k", "move"}, {"space", "mark range"}, {"enter", "review"},
@@ -515,22 +614,24 @@ func keybindContextEntriesNoTests(s State) []keybind {
 		return []keybind{{"type", "pattern"}, {"enter", "search"}, {"esc", "cancel"}}
 	case s.Focus == PaneFiles:
 		return []keybind{
-			{"j/k", "move"}, {"enter", "open"}, {"{/}", "file"}, {"e", "explorer"},
-			{"Q", "comments"}, {"i", "info"}, {"/ n/N", "search"},
+			{"j/k", "move"}, {"enter", "open"}, {"esc", "back"}, {"{/}", "file"},
+			{"e", "explorer"},
+			{"E", "edit"}, {"C", "comments"}, {"i", "info"}, {"/ n/N", "search"},
 			{"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
 		}
 	case s.Focus == PaneQueue:
 		return []keybind{
-			{"j/k", "move"}, {"enter", "jump"}, {"x", "delete"}, {"Q", "comments"},
-			{"e", "explorer"}, {"i", "info"}, {"/ n/N", "search"},
+			{"j/k", "move"}, {"enter", "jump"}, {"esc", "close"}, {"x", "delete"},
+			{"C", "comments"},
+			{"e", "explorer"}, {"E", "edit"}, {"i", "info"}, {"/ n/N", "search"},
 			{"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
 		}
 	default:
 		return []keybind{
-			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "comment line/hunk"}, {"C", "comment file"},
+			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "comment"}, {"C", "comments"},
 			{"[/]", "note"}, {"E", "edit"}, {"x", "del"},
-			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"},
-			{"Q", "comments"}, {"i", "info"},
+			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"}, {"esc", "back"},
+			{"i", "info"},
 			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
 		}
 	}
@@ -540,7 +641,7 @@ func keybindContextEntriesNoTests(s State) []keybind {
 // is in its normal key-driven mode. The editor and search input consume every
 // printable key, so sending and quitting are not actions there.
 func keybindGlobalEntries(s State) []keybind {
-	if s.Editor || s.SearchEditing || s.PickerOpen {
+	if s.Editor || s.SearchEditing || s.PickerOpen || s.SubmenuOpen || s.Expanded != nil {
 		return nil
 	}
 	return []keybind{{"ctrl-c", "Commit hashes"}, {"s", "send"}, {"q", "quit"}}
@@ -622,6 +723,10 @@ func renderKeybindRow(entries []keybind, t theme) string {
 
 func keybindTitle(s State) string {
 	switch {
+	case s.Expanded != nil:
+		return "Keys · Comment detail"
+	case s.SubmenuOpen:
+		return "Keys · Comment"
 	case s.PickerOpen:
 		return "Keys · Commit hashes"
 	case s.Editor:

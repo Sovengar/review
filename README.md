@@ -136,8 +136,10 @@ through the `review` service.
 Keys: `tab` scope · `t` commit hashes picker · `j`/`k` move · `J`/`K` hunk ·
 `{`/`}` file · `g`/`G` first/last line · `/` search · `[`/`]` comment ·
 `enter` open · `a` agent notes · `v` layout (stacked/split/none/auto) ·
-`c` line comment · `C` file comment · `e` explorer · `E` $EDITOR ·
-`Q` comments overlay · `T` requirement tests overlay · `x` delete ·
+`c` comment menu (`c` line/hunk · `f` file · `x` expand · `esc` close) ·
+`e` explorer ·
+`E` $EDITOR · `C` comments overlay · `T` requirement tests overlay ·
+`x` delete ·
 `s` send · `q`/`esc` cancel. `review --help` prints the same table.
 
 The commit hashes picker (`t`) lists the repository commits newest first with short

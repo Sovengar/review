@@ -308,7 +308,7 @@ func TestPTYFrameLayoutColorResizeFocusAndRestore(t *testing.T) {
 	if strings.Contains(frame, "Comments") {
 		t.Fatalf("comments pane should be hidden by default:\n%s", frame)
 	}
-	p.write("Q")
+	p.write("C")
 	frame = p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "Comments 1") && strings.Contains(f, "please") && strings.Contains(f, "[stale]")
@@ -566,14 +566,14 @@ func TestPTYFileCommentBadgeInQueue(t *testing.T) {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 34
 	}, 5*time.Second)
-	p.write("C")
+	p.write("cf")
 	p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "comment  docs/readme.md") && len(frameLines(f)) == 34
 	}, 3*time.Second)
 	p.write("fn")
 	p.write("\r")
-	p.write("Q")
+	p.write("C")
 	frame := p.waitFor(func(s string) bool {
 		f := latestPlainFrame(s)
 		return strings.Contains(f, "Comments 1") && len(frameLines(f)) == 34

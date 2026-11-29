@@ -90,6 +90,7 @@ func TestPickerEnterReviewsSingleCommitAndAnchorsComments(t *testing.T) {
 	m.State.FileCursor = 0
 	m.Update(KeyMsg{Key: "enter"})
 	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "c"})
 	m.Update(KeyMsg{Key: "x"})
 	m.Update(KeyMsg{Key: "enter"})
 	if len(svc.added) != 1 {

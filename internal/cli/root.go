@@ -887,11 +887,10 @@ Cockpit keys:
   enter          open the selected file and focus the diff pane
   a              toggle agent notes (hidden by default)
   v              cycle the layout stacked -> split -> none (file) -> auto
-  c              comment on the line or hunk header under the cursor
-  C              comment on the whole file
+  c              open the comment menu: c line/hunk, f file, x expand, esc close
+  C              toggle the floating comments overlay
   e              toggle the explorer pane
   E              open $EDITOR at the current file and line
-  Q              toggle the floating comments overlay
   T              toggle the requirement coverage overlay (needs --task ID)
   x              delete the selected queued comment
   s              send (or print the bundle when there is no handoff file)

@@ -126,6 +126,7 @@ func TestCommentEditorUsesReviewService(t *testing.T) {
 	m.State.FileCursor = 0
 	m.Update(KeyMsg{Key: "enter"})
 	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "c"})
 	for _, r := range "hello" {
 		m.Update(KeyMsg{Key: string(r)})
 	}

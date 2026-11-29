@@ -66,6 +66,12 @@ type State struct {
 	SearchInput   string
 	SearchIndex   int
 
+	// SubmenuOpen shows the comment menu that c opens. It lists the keys
+	// that start a comment, so one key never guesses the scope.
+	SubmenuOpen bool
+	// Expanded is the comment shown full-body in a read-only overlay, or nil.
+	Expanded *wire.Comment
+
 	// PickerOpen shows the repository commit picker as a modal overlay.
 	PickerOpen    bool
 	PickerCommits []wire.Commit
@@ -267,6 +273,10 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.updatePicker(k)
 		return false
 	}
+	if m.State.SubmenuOpen {
+		m.updateSubmenu(k)
+		return false
+	}
 	if m.State.SearchEditing {
 		m.updateSearchInput(k)
 		return false
@@ -309,7 +319,7 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.openPicker()
 	case "e":
 		m.toggleExplorer()
-	case "Q":
+	case "C":
 		m.toggleComments()
 	case "T":
 		m.toggleCoverage()
@@ -362,17 +372,7 @@ func (m *Model) Update(msg KeyMsg) bool {
 			m.openQueuedComment()
 		}
 	case "c":
-		scope := wire.ScopeLine
-		if m.State.Focus == PaneContent && m.State.CursorHeader {
-			scope = wire.ScopeHunk
-		}
-		if err := m.beginComment(scope); err != nil {
-			m.State.Message = err.Error()
-		}
-	case "C":
-		if err := m.beginComment(wire.ScopeFile); err != nil {
-			m.State.Message = err.Error()
-		}
+		m.openSubmenu()
 	case "/":
 		m.startSearch()
 	case "n":
@@ -443,6 +443,8 @@ func (m *Model) switchScope(sp review.Scope) {
 	m.State.ScopeRev = sp.Rev
 	m.State.ScopeFrom = sp.From
 	m.State.ScopeTo = sp.To
+	m.State.SubmenuOpen = false
+	m.State.Expanded = nil
 	m.State.PickerOpen = false
 	m.State.PickerCommits = nil
 	m.State.PickerStart = -1
@@ -718,6 +720,114 @@ func (m *Model) toggleCoverage() {
 	m.State.CoverageError = ""
 }
 
+// submenuEntry is one row of a key submenu.
+type submenuEntry struct {
+	key  string
+	desc string
+}
+
+// commentSubmenuEntries lists the actions behind c. It is the single source of
+// the rendered menu and of the keys updateSubmenu accepts.
+func commentSubmenuEntries() []submenuEntry {
+	return []submenuEntry{
+		{"c", "comment line/hunk"},
+		{"f", "comment file"},
+		{"x", "expand comment"},
+		{"esc", "close"},
+	}
+}
+
+// openSubmenu opens the comment menu instead of starting a comment directly:
+// c never guesses the scope, the menu names it.
+func (m *Model) openSubmenu() {
+	if m.State.File.Path == "" {
+		m.State.Message = "open a file first"
+		return
+	}
+	m.State.SubmenuOpen = true
+	m.State.Message = ""
+}
+
+// updateSubmenu consumes one key while the menu is open. The listed key runs
+// its action, esc closes, and any other key only closes the menu, so a typo
+// never starts a comment.
+func (m *Model) updateSubmenu(k string) {
+	m.State.SubmenuOpen = false
+	switch k {
+	case "esc", "ctrl-c":
+		m.State.Message = ""
+	case "c":
+		scope := wire.ScopeLine
+		if m.State.Focus == PaneContent && m.State.CursorHeader {
+			scope = wire.ScopeHunk
+		}
+		if err := m.beginComment(scope); err != nil {
+			m.State.Message = err.Error()
+		}
+	case "f":
+		if err := m.beginComment(wire.ScopeFile); err != nil {
+			m.State.Message = err.Error()
+		}
+	case "x":
+		m.expandComment()
+	default:
+		m.State.Message = "comment menu closed · c to reopen"
+	}
+}
+
+// expandComment opens the comment under the cursor in a read-only overlay.
+// The queue cursor wins; otherwise the comment anchored to the current line,
+// hunk or file is used.
+func (m *Model) expandComment() {
+	c, ok := m.commentAtCursor()
+	if !ok {
+		m.State.Message = "no comment under the cursor"
+		return
+	}
+	m.State.Expanded = &c
+	m.State.Message = ""
+}
+
+// commentAtCursor resolves the comment the expanded view shows.
+func (m *Model) commentAtCursor() (wire.Comment, bool) {
+	if m.State.Focus == PaneQueue {
+		comments := orderedComments(m.State)
+		if len(comments) == 0 {
+			return wire.Comment{}, false
+		}
+		return comments[clamp(m.State.QueueCursor, 0, len(comments)-1)], true
+	}
+	path := m.State.File.Path
+	if path == "" {
+		return wire.Comment{}, false
+	}
+	line := m.State.LineCursor + 1
+	hunk := ""
+	if d, ok := m.currentDiff(); ok && m.State.HunkCursor < len(d.Hunks) {
+		hunk = d.Hunks[m.State.HunkCursor].Fingerprint
+	}
+	var fileComment wire.Comment
+	haveFile := false
+	for _, c := range orderedComments(m.State) {
+		if c.Path != path {
+			continue
+		}
+		switch commentScope(c) {
+		case wire.ScopeLine:
+			if c.StartLine == line {
+				return c, true
+			}
+		case wire.ScopeHunk:
+			if m.State.CursorHeader && hunk != "" && c.HunkFingerprint == hunk {
+				return c, true
+			}
+		case wire.ScopeFile:
+			fileComment, haveFile = c, true
+		}
+	}
+	return fileComment, haveFile
+}
+
 func (m *Model) toggleComments() {
 	if m.State.HiddenQueue {
 		m.State.HiddenQueue = false
@@ -858,6 +968,12 @@ func (m *Model) openQueuedComment() {
 // to the diff pane. Only q quits, so esc never ends the cockpit.
 func (m *Model) abort() {
 	switch {
+	case m.State.Expanded != nil:
+		m.State.Expanded = nil
+		m.State.Message = ""
+	case m.State.SubmenuOpen:
+		m.State.SubmenuOpen = false
+		m.State.Message = ""
 	case m.State.SearchActive:
 		m.clearSearch(true)
 	case m.State.ShowCoverage:

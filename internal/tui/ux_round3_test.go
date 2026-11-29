@@ -112,7 +112,7 @@ func TestPaneTogglesReLayoutAndFrameStaysExact(t *testing.T) {
 	svc, m := fixture(t)
 	_ = svc
 	m.State.Width, m.State.Height = 100, 30
-	for _, key := range []string{"e", "e", "E", "E", "Q", "Q"} {
+	for _, key := range []string{"e", "e", "E", "E", "C", "C"} {
 		m.Update(KeyMsg{Key: key})
 		checkFrame(t, Render(m.State), 100, 30)
 	}
@@ -139,9 +139,9 @@ func TestExplorerToggleKeepsFocusAndLayoutConsistent(t *testing.T) {
 		t.Fatalf("e should collapse the explorer and focus the diff: focus=%v hidden=%v", m.State.Focus, m.State.HiddenFiles)
 	}
 	m.State.HiddenQueue = true
-	m.Update(KeyMsg{Key: "Q"})
+	m.Update(KeyMsg{Key: "C"})
 	if m.State.Focus != PaneQueue {
-		t.Fatalf("Q should focus the comments overlay: %v", m.State.Focus)
+		t.Fatalf("C should focus the comments overlay: %v", m.State.Focus)
 	}
 	m.Update(KeyMsg{Key: "e"})
 	if m.State.Focus != PaneFiles || m.State.HiddenFiles {
@@ -179,9 +179,9 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		setup func(*Model)
 		keys  []string
 	}{
-		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "Q", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "E", "e", "Q", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
-		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "Q", "e", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "C", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "E", "e", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "C", "e", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
 		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",
@@ -294,6 +294,7 @@ func TestCommentAddAndDeleteRefreshCountsImmediately(t *testing.T) {
 	m.State.Comments = nil
 	m.State.Focus = PaneContent
 	m.State.LineCursor = 1
+	m.Update(KeyMsg{Key: "c"})
 	m.Update(KeyMsg{Key: "c"})
 	m.Update(KeyMsg{Key: "z"})
 	m.Update(KeyMsg{Key: "enter"})

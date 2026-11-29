@@ -133,7 +133,7 @@ The TUI is a pure projection of one `State` struct. It performs no git invocatio
 and no store mutation logic; tree, file, comment, bundle and handoff operations go
 through the `review` service.
 
-Keys: `tab` scope · `t` commit hashes picker · `j`/`k` move · `J`/`K` hunk ·
+Keys: `tab` scope · `ctrl-c` commit hashes picker · `j`/`k` move · `J`/`K` hunk ·
 `{`/`}` file · `g`/`G` first/last line · `/` search · `[`/`]` comment ·
 `enter` open · `v` view menu (`v` layout stacked/split/none/auto · `r` agent replies ·
 `esc` cancel) ·
@@ -146,9 +146,11 @@ Keys: `tab` scope · `t` commit hashes picker · `j`/`k` move · `J`/`K` hunk ·
 The comment menu and the view menu are not overlays: pressing `c` or `v` in the
 diff swaps the keybind section for its own keys, and any key outside the menu cancels it and keeps its
 normal meaning. From the explorer `c` comments the whole file directly, because
-a file row has no line to anchor to.
+a file row has no line to anchor to. `x` expands the comment under the cursor;
+when a file carries several file-level comments, repeating `cx` walks them and
+the diff footer shows which one is current (`2/3`).
 
-The commit hashes picker (`t`) lists the repository commits newest first with short
+The commit hashes picker (`ctrl-c`) lists the repository commits newest first with short
 hash, date and subject. `enter` reviews one commit. `space` marks a range
 endpoint, then `enter` reviews the inclusive range between the mark and the
 cursor. `esc` closes the picker without changing scope. The title shows the
@@ -221,7 +223,7 @@ The user-owned installation is what Pi loads for every project.
 
 `/review` opens the last turn, `/review session` opens the whole session, and
 `/review workingtree` pins a workingtree snapshot. Commit scopes are available
-through the cockpit picker (`t`); the Pi full command always passes `--scope`
+through the cockpit picker (`ctrl-c`); the Pi full command always passes `--scope`
 and `--session` explicitly (the older `workspace` name is
 still accepted as an alias). Optional `steer` / `followUp` select the Pi
 delivery mode. The binary is `$REVIEW_BIN`, falling back to

@@ -76,6 +76,9 @@ type State struct {
 	SubmenuOpen bool
 	// Expanded is the comment shown full-body in a read-only overlay, or nil.
 	Expanded *wire.Comment
+	// FileCommentCursor walks the file-level comments of the open file, so x
+	// can reach all of them and not only the first or the last.
+	FileCommentCursor int
 
 	// PickerOpen shows the repository commit picker as a modal overlay.
 	PickerOpen    bool
@@ -469,6 +472,7 @@ func (m *Model) switchScope(sp review.Scope) {
 	m.State.Comments = view.Comments
 	m.State.FileCursor = 0
 	m.State.LineCursor = 0
+	m.State.FileCommentCursor = 0
 	m.State.HunkCursor = 0
 	m.State.QueueCursor = 0
 	m.State.CursorHeader = false
@@ -822,7 +826,97 @@ func (m *Model) expandComment() {
 		m.State.Message = "no comment under the cursor"
 		return
 	}
+	group := anchorGroup(m.State, c)
+	cursor := 0
+	for i, g := range group {
+		if g.ID == c.ID {
+			cursor = i
+			break
+		}
+	}
 	m.State.Expanded = &c
+	m.State.ExpandedGroup = group
+	m.State.ExpandedCursor = cursor
+	m.State.ExpandedOpen = map[string]bool{}
+	if len(group) == 1 {
+		// A single anchor is one conversation: show it whole.
+		m.State.ExpandedOpen[c.ID] = true
+	} else {
+		m.State.ExpandedOpen[group[cursor].ID] = true
+	}
+	m.State.Message = ""
+}
+
+// anchorGroup returns every root comment that shares the anchor of c. A file
+// carries several file-level comments, and a line or a hunk can carry more than
+// one, so the overlay browses them instead of showing a single body.
+func anchorGroup(s State, c wire.Comment) []wire.Comment {
+	var out []wire.Comment
+	switch commentScope(c) {
+	case wire.ScopeFile:
+		out = fileComments(s, c.Path)
+	case wire.ScopeHunk:
+		for _, r := range threadRoots(s) {
+			if r.Path == c.Path && commentScope(r) == wire.ScopeHunk && r.HunkFingerprint == c.HunkFingerprint {
+				out = append(out, r)
+			}
+		}
+	case wire.ScopeLine:
+		for _, r := range threadRoots(s) {
+			if r.Path == c.Path && commentScope(r) == wire.ScopeLine && r.StartLine == c.StartLine {
+				out = append(out, r)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []wire.Comment{c}
+	}
+	return out
+}
+
+// updateExpanded handles one key while the comment overlay is open. It reports
+// whether the key belonged to the overlay.
+func (m *Model) updateExpanded(k string) bool {
+	last := maxInt(0, len(m.State.ExpandedGroup)-1)
+	switch k {
+	case "esc":
+		m.closeExpanded()
+	case "j", "down":
+		m.State.ExpandedCursor = clamp(m.State.ExpandedCursor+1, 0, last)
+	case "k", "up":
+		m.State.ExpandedCursor = clamp(m.State.ExpandedCursor-1, 0, last)
+	case " ", "enter":
+		m.toggleExpanded()
+	default:
+		m.closeExpanded()
+		return false
+	}
+	m.State.Message = ""
+	return true
+}
+
+// toggleExpanded folds or unfolds the entry under the overlay cursor.
+func (m *Model) toggleExpanded() {
+	if len(m.State.ExpandedGroup) == 0 {
+		return
+	}
+	if m.State.ExpandedOpen == nil {
+		m.State.ExpandedOpen = map[string]bool{}
+	}
+	c := m.State.ExpandedGroup[clamp(m.State.ExpandedCursor, 0, len(m.State.ExpandedGroup)-1)]
+	if m.State.ExpandedOpen[c.ID] {
+		delete(m.State.ExpandedOpen, c.ID)
+		return
+	}
+	m.State.ExpandedOpen[c.ID] = true
+}
+
+// closeExpanded drops the overlay and everything it remembered.
+func (m *Model) closeExpanded() {
+	m.State.Expanded = nil
+	m.State.ExpandedGroup = nil
+	m.State.ExpandedCursor = 0
+	m.State.ExpandedOpen = nil
 	m.State.Message = ""
 }
 
@@ -861,6 +955,14 @@ func (m *Model) commentAtCursor() (wire.Comment, bool) {
 			}
 		case wire.ScopeFile:
 			fileComment, haveFile = c, true
+		}
+	}
+	if haveFile {
+		// A file can carry several comments: walk them instead of always
+		// resolving to the last one.
+		list := fileComments(m.State, path)
+		if len(list) > 0 {
+			fileComment = list[clamp(m.State.FileCommentCursor, 0, len(list)-1)]
 		}
 	}
 	return fileComment, haveFile
@@ -1467,6 +1569,7 @@ func (m *Model) openPath(path string) error {
 	m.State.File.Side = side
 	m.cache[key] = file
 	m.State.LineCursor = 0
+	m.State.FileCommentCursor = 0
 	m.State.CursorHeader = false
 	if file.Binary {
 		m.State.Message = "binary file: listed but not commentable"

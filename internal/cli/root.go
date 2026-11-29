@@ -892,14 +892,15 @@ Cockpit keys:
   v              cycle the layout stacked -> split -> none (file) -> auto
   c              open the comment menu: c line/hunk, f file, x expand, esc cancel
                  (from the explorer c comments the whole file at once)
+  cx             expand the comment under the cursor; repeat to walk the
+                 file-level comments, the diff footer shows the position
   C              toggle the floating comments overlay
   e              toggle the explorer pane
   E              open $EDITOR at the current file and line
   T              toggle the requirement coverage overlay (needs --task ID)
   x              delete the selected queued comment
   s              send (or print the bundle when there is no handoff file)
-  q ctrl-c       cancel
-`
+  q              cancel`
 }
 
 var _ = json.Valid

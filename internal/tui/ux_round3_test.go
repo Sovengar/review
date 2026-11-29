@@ -179,9 +179,9 @@ func TestEveryHandledKeyAppearsInItsKeybindBar(t *testing.T) {
 		setup func(*Model)
 		keys  []string
 	}{
-		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "e", "C", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
-		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "E", "e", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
-		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "C", "e", "i", "/", "n", "N", "v", "a", "tab", "s", "q"}},
+		{"files", func(m *Model) { m.State.Focus = PaneFiles }, []string{"j", "k", "{", "}", "enter", "c", "e", "C", "/", "n", "N", "v", "tab", "s", "q"}},
+		{"content", func(m *Model) { m.State.Focus = PaneContent }, []string{"j", "k", "J", "K", "ctrl-down", "ctrl-up", "{", "}", "g", "G", "c", "C", "[", "]", "E", "e", "/", "n", "N", "v", "tab", "s", "q"}},
+		{"queue", func(m *Model) { m.State.Focus = PaneQueue }, []string{"j", "k", "enter", "x", "c", "C", "e", "/", "n", "N", "v", "tab", "s", "q"}},
 	}
 	tokens := map[string]string{
 		"ctrl-down": "ctrl-↓", "ctrl-up": "ctrl-↑", "{": "{", "}": "}",

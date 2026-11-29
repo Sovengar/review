@@ -612,14 +612,14 @@ func keybindContextEntriesNoTests(s State) []keybind {
 	case s.Focus == PaneFiles:
 		return []keybind{
 			{"j/k", "move"}, {"enter", "open"}, {"esc", "back"}, {"{/}", "file"},
-			{"e", "explorer"},
+			{"c", "comment file"}, {"e", "explorer"},
 			{"E", "edit"}, {"C", "comments"}, {"i", "info"}, {"/ n/N", "search"},
 			{"v", "layout"}, {"tab", "scope"}, {"a", "replies"},
 		}
 	case s.Focus == PaneQueue:
 		return []keybind{
 			{"j/k", "move"}, {"enter", "jump"}, {"space", "thread"}, {"esc", "close"}, {"x", "delete"},
-			{"C", "comments"},
+			{"c", "comment"}, {"C", "comments"},
 			{"e", "explorer"}, {"E", "edit"}, {"i", "info"}, {"/ n/N", "search"},
 			{"v", "layout"}, {"tab", "scope"}, {"a", "replies"},
 		}
@@ -1073,7 +1073,13 @@ func renderContentPane(s State, w, h int, t theme) []string {
 		if footerLeft != "" {
 			footerLeft += "  "
 		}
-		footerLeft += commentBadge(fc[0], t)
+		// Every file comment is reachable with x, so the footer shows which
+		// one is current instead of silently dropping the rest.
+		idx := clamp(s.FileCommentCursor, 0, len(fc)-1)
+		footerLeft += commentBadge(fc[idx], t)
+		if len(fc) > 1 {
+			footerLeft += t.fg(cDim).Render(fmt.Sprintf(" %d/%d", idx+1, len(fc)))
+		}
 	}
 	content := make([]string, 0, bodyH)
 	for i := scroll; i < len(lines) && len(content) < bodyH; i++ {

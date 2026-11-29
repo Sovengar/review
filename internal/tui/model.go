@@ -271,12 +271,12 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.updateSearchInput(k)
 		return false
 	}
-	if k == "esc" && m.State.SearchActive {
-		m.clearSearch(true)
+	if k == "esc" {
+		m.abort()
 		return false
 	}
 	switch k {
-	case "q", "esc", "ctrl-c":
+	case "q", "ctrl-c":
 		if m.keepOpen && m.sent {
 			// The sent handoff was already consumed: quitting writes nothing,
 			// so the poller never reports a cancel after a delivery.
@@ -355,8 +355,11 @@ func (m *Model) Update(msg KeyMsg) bool {
 	case "{":
 		m.gotoFile(-1)
 	case "enter":
-		if m.State.Focus == PaneFiles {
+		switch m.State.Focus {
+		case PaneFiles:
 			m.openSelectedFile()
+		case PaneQueue:
+			m.openQueuedComment()
 		}
 	case "c":
 		scope := wire.ScopeLine
@@ -832,6 +835,60 @@ func (m *Model) gotoComment(d int) {
 		next = ((m.State.QueueCursor+d)%n + n) % n
 	}
 	m.commentNav = true
+	m.jumpToComment(next)
+}
+
+// openQueuedComment is the enter action of the comments queue: it takes the
+// cursor to the file and line of the comment it points at, closes the overlay
+// and gives the diff the focus back, so the code is readable.
+func (m *Model) openQueuedComment() {
+	comments := orderedComments(m.State)
+	if len(comments) == 0 {
+		m.State.Message = "no comments"
+		return
+	}
+	m.commentNav = true
+	m.jumpToComment(clamp(m.State.QueueCursor, 0, len(comments)-1))
+	m.State.HiddenQueue = true
+	m.State.HiddenContent = false
+	m.State.Focus = PaneContent
+}
+
+// abort is the esc action: it closes the topmost open surface, then steps back
+// to the diff pane. Only q quits, so esc never ends the cockpit.
+func (m *Model) abort() {
+	switch {
+	case m.State.SearchActive:
+		m.clearSearch(true)
+	case m.State.ShowCoverage:
+		m.State.ShowCoverage = false
+		m.State.Message = ""
+	case !m.State.HiddenQueue:
+		m.State.HiddenQueue = true
+		if m.State.Focus == PaneQueue {
+			m.focusVisiblePane()
+		}
+		m.State.Message = ""
+	case m.State.Focus == PaneFiles:
+		m.State.HiddenFiles = true
+		m.State.HiddenContent = false
+		m.State.Focus = PaneContent
+		m.State.Message = ""
+	default:
+		m.State.Message = "nothing to abort · q quits"
+	}
+}
+
+// jumpToComment moves the cursor to the comment at index next of the queue
+// order, keeps the queue cursor on it and reports the position.
+func (m *Model) jumpToComment(next int) {
+	comments := orderedComments(m.State)
+	n := len(comments)
+	if n == 0 {
+		m.State.Message = "no comments"
+		return
+	}
+	next = clamp(next, 0, n-1)
 	m.State.QueueCursor = next
 	c := comments[next]
 	for i, f := range m.State.View.Files {
@@ -1132,10 +1189,9 @@ func (m *Model) move(d int) {
 		m.State.CursorHeader = false
 		m.State.LineCursor = clamp(m.State.LineCursor+d, 0, maxInt(0, len(m.State.File.Lines)-1))
 	case PaneQueue:
-		if len(m.State.Comments) == 0 {
-			return
+		if n := len(queueComments(m.State)); n > 0 {
+			m.State.QueueCursor = clamp(m.State.QueueCursor+d, 0, n-1)
 		}
-		m.State.QueueCursor = clamp(m.State.QueueCursor+d, 0, len(m.State.Comments)-1)
 	}
 }
 

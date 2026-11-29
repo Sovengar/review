@@ -93,6 +93,17 @@ func TestCommentsPaneTitleIsInBorderAndSaysComments(t *testing.T) {
 	}
 }
 
+func TestEditorKeyIsVisibleFromEveryPane(t *testing.T) {
+	_, m := fixture(t)
+	m.State.Width, m.State.Height = 200, 40
+	for _, focus := range []Pane{PaneFiles, PaneQueue, PaneContent} {
+		m.State.Focus = focus
+		if text := keybindText(m.State); !strings.Contains(text, "E edit") {
+			t.Fatalf("focus %v: keybind bar missing \"E edit\": %q", focus, text)
+		}
+	}
+}
+
 func TestKeybindsNameExplorerContentAndCommentsSeparately(t *testing.T) {
 	_, m := fixture(t)
 	m.State.Focus = PaneContent

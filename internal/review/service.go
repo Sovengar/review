@@ -315,6 +315,17 @@ func (s *Service) ScopeToken(sp Scope) string {
 	return ""
 }
 
+// CommentsToken is a cheap change token for this session's comments, so an
+// open cockpit can show a note the moment the agent writes it.
+func (s *Service) CommentsToken() string {
+	comments, err := s.Store.ListComments(s.Session)
+	if err != nil || len(comments) == 0 {
+		return "0"
+	}
+	last := comments[len(comments)-1]
+	return fmt.Sprintf("%d|%s|%s", len(comments), last.ID, last.State)
+}
+
 // withTurnStart fills the current turn boundary from session state. It is the
 // single reader of that state, so the TUI, the raw diff, the bundle, the API
 // report and coverage all resolve the same turn.

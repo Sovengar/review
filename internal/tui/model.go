@@ -139,6 +139,9 @@ type Model struct {
 	// liveTokens memoises the watched scope tokens, so a poll reloads only
 	// when a snapshot or a turn boundary actually moved.
 	liveTokens map[string]string
+	// commentToken memoises the session comment state for the same poll.
+	commentToken string
+	commentSeen  bool
 }
 
 // Option customises a Model without growing the positional signature.
@@ -494,8 +497,29 @@ func (m *Model) refreshScope() {
 // fallback once the empty kind has files again. It returns true when the frame
 // changed.
 func (m *Model) Follow() bool {
+	if m.State.Editor || m.State.SearchEditing || m.State.PickerOpen {
+		return false
+	}
+	changed := m.followScope()
+	// An agent note can arrive from another process (the agent itself, a
+	// script, another pane). Comments ride the same poll so the note shows up
+	// without a keypress.
+	if watcher, ok := m.Service.(CommentWatcher); ok {
+		token := watcher.CommentsToken()
+		if m.commentSeen && token != m.commentToken {
+			m.reloadComments()
+			changed = true
+		}
+		m.commentSeen, m.commentToken = true, token
+	}
+	return changed
+}
+
+// followScope reloads the active scope when a snapshot or the turn boundary
+// moved, and returns from the working-tree fallback once its kind has files.
+func (m *Model) followScope() bool {
 	watcher, ok := m.Service.(ScopeWatcher)
-	if !ok || m.State.Editor || m.State.SearchEditing || m.State.PickerOpen {
+	if !ok {
 		return false
 	}
 	kinds := []string{review.ScopeTurn, review.ScopeSession}

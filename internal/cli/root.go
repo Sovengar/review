@@ -879,6 +879,8 @@ Cockpit keys:
   tab            cycle scope turn -> session -> workingtree -> turn
   ctrl-c         open the commit hashes picker (enter one commit, space+enter a range)
   j/k            move down/up (files, content or queue)
+  pgup/pgdn      move ten lines in the content pane
+  esc            close the open overlay, or go back to the diff pane
   J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
   {/}            previous/next changed file
   g/G            first/last line of the content
@@ -894,7 +896,7 @@ Cockpit keys:
   T              toggle the requirement coverage overlay (needs --task ID)
   x              delete the selected queued comment
   s              send (or print the bundle when there is no handoff file)
-  q              cancel
+  q ctrl-c       cancel
 `
 }
 

@@ -628,7 +628,7 @@ func keybindContextEntriesNoTests(s State) []keybind {
 		}
 	default:
 		return []keybind{
-			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "comment"}, {"C", "comments"},
+			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"pgup/pgdn", "10 lines"}, {"c", "comment"}, {"C", "comments"},
 			{"[/]", "note"}, {"E", "edit"}, {"x", "del"},
 			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"}, {"esc", "back"},
 			{"i", "info"},

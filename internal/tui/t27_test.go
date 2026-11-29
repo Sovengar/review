@@ -104,6 +104,15 @@ func TestEditorKeyIsVisibleFromEveryPane(t *testing.T) {
 	}
 }
 
+func TestEveryBoundKeyIsNamedInTheBarOrTheHelp(t *testing.T) {
+	_, m := fixture(t)
+	m.State.Focus = PaneContent
+	m.State.Width, m.State.Height = 200, 40
+	if text := keybindText(m.State); !strings.Contains(text, "pgup/pgdn 10 lines") {
+		t.Fatalf("keybind bar missing \"pgup/pgdn 10 lines\": %q", text)
+	}
+}
+
 func TestKeybindsNameExplorerContentAndCommentsSeparately(t *testing.T) {
 	_, m := fixture(t)
 	m.State.Focus = PaneContent

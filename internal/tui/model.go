@@ -50,7 +50,6 @@ type State struct {
 	HiddenFiles   bool
 	HiddenContent bool
 	HiddenQueue   bool
-	InfoLine      bool
 	Layout        string
 	// AgentReplies shows agent-authored comments in the diff pane. The
 	// comments overlay ignores it, so a reply stays readable there.
@@ -71,14 +70,24 @@ type State struct {
 	SearchInput   string
 	SearchIndex   int
 
-	// SubmenuOpen shows the comment menu that c opens. It lists the keys
-	// that start a comment, so one key never guesses the scope.
+	// SubmenuOpen shows the key menu of the last c or v press. It lists the
+	// keys behind that prefix, so one key never guesses the action.
 	SubmenuOpen bool
+	// SubmenuKind names the open menu: the comment menu c opens or the view
+	// menu v opens. It is empty while SubmenuOpen is false.
+	SubmenuKind string
 	// Expanded is the comment shown full-body in a read-only overlay, or nil.
 	Expanded *wire.Comment
 	// FileCommentCursor walks the file-level comments of the open file, so x
 	// can reach all of them and not only the first or the last.
 	FileCommentCursor int
+	// ExpandedGroup is the list the comment overlay browses: every comment that
+	// shares the anchor of the one x opened.
+	ExpandedGroup []wire.Comment
+	// ExpandedCursor is the entry the overlay cursor sits on.
+	ExpandedCursor int
+	// ExpandedOpen records the entries whose body is unfolded.
+	ExpandedOpen map[string]bool
 
 	// PickerOpen shows the repository commit picker as a modal overlay.
 	PickerOpen    bool
@@ -287,6 +296,12 @@ func (m *Model) Update(msg KeyMsg) bool {
 		}
 		// A key outside the menu cancels it and keeps its normal meaning.
 	}
+	if m.State.Expanded != nil {
+		if m.updateExpanded(k) {
+			return false
+		}
+		// A key outside the overlay closes it and keeps its normal meaning.
+	}
 	if m.State.SearchEditing {
 		m.updateSearchInput(k)
 		return false
@@ -333,21 +348,8 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.toggleComments()
 	case "T":
 		m.toggleCoverage()
-	case "i":
-		m.State.InfoLine = !m.State.InfoLine
 	case "v":
-		m.cycleLayout()
-	case "a":
-		m.State.AgentReplies = !m.State.AgentReplies
-		if prefs, ok := m.Service.(RepliesPrefs); ok {
-			_ = prefs.SaveAgentRepliesPref(m.State.AgentReplies)
-		}
-		if m.State.AgentReplies {
-			m.State.Message = "agent replies: shown"
-		} else {
-			m.State.Message = "agent replies: hidden"
-		}
-		m.clampQueueCursor()
+		m.openViewSubmenu()
 	case "space":
 		m.toggleThread()
 	case "j", "down":
@@ -440,7 +442,7 @@ func (m *Model) cycleLayout() {
 	default: // "", stacked, and the legacy unified value
 		m.State.Layout = LayoutSplit
 	}
-	m.State.Message = "layout: " + layoutLabel(m.State.Layout)
+	m.State.Message = "layout: " + layoutTitle(m.State.Layout)
 }
 
 func (m *Model) switchScope(sp review.Scope) {
@@ -463,7 +465,11 @@ func (m *Model) switchScope(sp review.Scope) {
 	m.State.ScopeFrom = sp.From
 	m.State.ScopeTo = sp.To
 	m.State.SubmenuOpen = false
+	m.State.SubmenuKind = ""
 	m.State.Expanded = nil
+	m.State.ExpandedGroup = nil
+	m.State.ExpandedCursor = 0
+	m.State.ExpandedOpen = nil
 	m.State.PickerOpen = false
 	m.State.PickerCommits = nil
 	m.State.PickerStart = -1
@@ -746,6 +752,12 @@ type submenuEntry struct {
 	desc string
 }
 
+// The two menus a key prefix opens. c is the comment menu and v the view menu.
+const (
+	SubmenuComment = "comment"
+	SubmenuView    = "view"
+)
+
 // commentSubmenuEntries lists the actions behind c. It is the single source of
 // the rendered menu and of the keys updateSubmenu accepts.
 func commentSubmenuEntries() []submenuEntry {
@@ -757,6 +769,23 @@ func commentSubmenuEntries() []submenuEntry {
 	}
 }
 
+// viewSubmenuEntries lists the actions behind v.
+func viewSubmenuEntries() []submenuEntry {
+	return []submenuEntry{
+		{"v", "layout config"},
+		{"r", "reply visibility"},
+		{"esc", "cancel"},
+	}
+}
+
+// submenuEntriesOf returns the entries of the open menu kind.
+func submenuEntriesOf(kind string) []submenuEntry {
+	if kind == SubmenuView {
+		return viewSubmenuEntries()
+	}
+	return commentSubmenuEntries()
+}
+
 // openSubmenu opens the comment menu instead of starting a comment directly:
 // c never guesses the scope, the menu names it.
 func (m *Model) openSubmenu() {
@@ -765,17 +794,56 @@ func (m *Model) openSubmenu() {
 		return
 	}
 	m.State.SubmenuOpen = true
+	m.State.SubmenuKind = SubmenuComment
 	m.State.Message = ""
+}
+
+// openViewSubmenu opens the view menu: v never guesses whether the reviewer
+// wants the layout or the reply visibility.
+func (m *Model) openViewSubmenu() {
+	m.State.SubmenuOpen = true
+	m.State.SubmenuKind = SubmenuView
+	m.State.Message = ""
+}
+
+// toggleReplies shows or hides the agent-authored comments and saves the
+// choice, so the next open starts the same way.
+func (m *Model) toggleReplies() {
+	m.State.AgentReplies = !m.State.AgentReplies
+	if prefs, ok := m.Service.(RepliesPrefs); ok {
+		_ = prefs.SaveAgentRepliesPref(m.State.AgentReplies)
+	}
+	if m.State.AgentReplies {
+		m.State.Message = "agent replies: shown"
+	} else {
+		m.State.Message = "agent replies: hidden"
+	}
+	m.clampQueueCursor()
 }
 
 // updateSubmenu handles one key while the menu is open. It reports whether the
 // key belonged to the menu; a key outside it cancels the menu and keeps its
 // normal meaning, so the cockpit never waits for a second keystroke.
 func (m *Model) updateSubmenu(k string) bool {
+	kind := m.State.SubmenuKind
 	m.State.SubmenuOpen = false
-	switch k {
-	case "esc":
+	m.State.SubmenuKind = ""
+	if k == "esc" {
 		m.State.Message = ""
+		return true
+	}
+	if kind == SubmenuView {
+		switch k {
+		case "v":
+			m.cycleLayout()
+		case "r":
+			m.toggleReplies()
+		default:
+			return false
+		}
+		return true
+	}
+	switch k {
 	case "c":
 		scope := wire.ScopeLine
 		if m.State.Focus == PaneContent && m.State.CursorHeader {
@@ -1137,11 +1205,9 @@ func (m *Model) openQueuedComment() {
 // to the diff pane. Only q quits, so esc never ends the cockpit.
 func (m *Model) abort() {
 	switch {
-	case m.State.Expanded != nil:
-		m.State.Expanded = nil
-		m.State.Message = ""
 	case m.State.SubmenuOpen:
 		m.State.SubmenuOpen = false
+		m.State.SubmenuKind = ""
 		m.State.Message = ""
 	case m.State.SearchActive:
 		m.clearSearch(true)

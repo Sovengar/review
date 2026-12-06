@@ -251,8 +251,10 @@ func placeBox(box []string, body []string, cols, bodyH int) {
 // comment itself and every reply under it, the agent's included. Long bodies
 // are cut at the box bottom; the overlay never shrinks a pane.
 func overlayCommentDetail(s State, body []string, cols, bodyH int, t theme) {
-	root := *s.Expanded
-	thread := append([]wire.Comment{root}, repliesUnder(s.Comments, root.ID)...)
+	group := s.ExpandedGroup
+	if len(group) == 0 {
+		group = []wire.Comment{*s.Expanded}
+	}
 	w := cols - 8
 	if w > 90 {
 		w = 90
@@ -273,42 +275,73 @@ func overlayCommentDetail(s State, body []string, cols, bodyH int, t theme) {
 	if h > bodyH {
 		h = bodyH
 	}
-	scope := commentScope(root)
-	loc := fmt.Sprintf("%s:%d", root.Path, root.StartLine)
-	if scope == wire.ScopeFile {
-		loc = root.Path
-	}
-	lines := make([]string, 0, len(thread)*3)
-	for i, c := range thread {
-		var head string
-		if i == 0 {
-			head = fmt.Sprintf(" [%s] %s · %s", c.State, scope, loc)
-			if isReply(c) {
-				head += " · reply"
-			}
-			head = fit(head, w-4)
-		} else {
-			head = fit(fmt.Sprintf(" ↳ %s reply", commentAuthor(c)), w-4)
-			if isAgentComment(c) {
+	// One row per root comment: folded rows keep the anchor and a preview,
+	// unfolded rows carry the body and its replies.
+	lines := make([]string, 0, len(group)*4)
+	for i, c := range group {
+		marker := " "
+		if i == s.ExpandedCursor {
+			marker = "▸"
+		}
+		head := fmt.Sprintf("%s [%s] %s · %s", marker, c.State, commentScope(c), commentLocation(c))
+		if isReply(c) {
+			head += " · reply"
+		}
+		if !s.ExpandedOpen[c.ID] {
+			head += " · " + firstBodyLine(c.Body)
+			lines = append(lines, fit(head, w-4))
+			continue
+		}
+		lines = append(lines, t.bold(cHunk).Render(fit(head, w-4)), "")
+		for _, line := range wrapEditorText(c.Body, w-4) {
+			lines = append(lines, line)
+		}
+		for _, reply := range repliesUnder(s.Comments, c.ID) {
+			head := fit(fmt.Sprintf(" ↳ %s reply", commentAuthor(reply)), w-4)
+			if isAgentComment(reply) {
 				head = t.fg(cAgent).Render(head)
 			} else {
 				head = t.fg(cBorder).Render(head)
 			}
+			lines = append(lines, "", head)
+			for _, line := range wrapEditorText(reply.Body, w-4) {
+				lines = append(lines, line)
+			}
 		}
-		lines = append(lines, head, "")
-		for _, line := range wrapEditorText(c.Body, w-4) {
-			lines = append(lines, line)
-		}
-		if i < len(thread)-1 {
+		if i < len(group)-1 {
 			lines = append(lines, "")
 		}
 	}
 	title := "Comment"
-	if len(thread) > 1 {
-		title = fmt.Sprintf("Thread · %d replies", len(thread)-1)
+	if len(group) > 1 {
+		title = fmt.Sprintf("Comments · %d", len(group))
 	}
 	box := paneBoxTitle(lines, w, h, true, title, t)
 	placeBox(box, body, cols, bodyH)
+}
+
+// commentLocation names where a comment is anchored, without the line for a
+// whole-file comment.
+func commentLocation(c wire.Comment) string {
+	if commentScope(c) == wire.ScopeFile {
+		return c.Path
+	}
+	return fmt.Sprintf("%s:%d", c.Path, c.StartLine)
+}
+
+// firstBodyLine is the folded-row preview: the first line of the body only.
+func firstBodyLine(body string) string {
+	if i := strings.IndexByte(body, '\n'); i >= 0 {
+		body = body[:i]
+	}
+	body = strings.ReplaceAll(body, "\t", " ")
+	if len([]rune(body)) > 40 {
+		body = string([]rune(body)[:39]) + "…"
+	}
+	if body == "" {
+		return "(empty)"
+	}
+	return body
 }
 
 func pickerShort(short string) string {
@@ -421,7 +454,7 @@ func renderTitleBar(s State, cols int, t theme) string {
 	if add, del := scopeTotals(s.View.Files); add+del > 0 {
 		parts = append(parts, t.bold(cAdd).Render(fmt.Sprintf("+%d", add))+" "+t.bold(cDel).Render(fmt.Sprintf("-%d", del)))
 	}
-	parts = append(parts, t.fg(cBorder).Render("layout ")+t.fg(cText).Render(layoutSegment(s)))
+	parts = append(parts, layoutSegment(s, t))
 	parts = append(parts, repliesSegment(s, t))
 	if s.SearchEditing {
 		parts = append(parts, t.fg(cQueue).Render("/"+s.SearchInput+"▏"))
@@ -430,10 +463,6 @@ func renderTitleBar(s State, cols int, t theme) string {
 	}
 	if s.Message != "" {
 		parts = append(parts, t.bold(cQueue).Render("! "+s.Message))
-	}
-	if s.InfoLine && (s.View.Refs.From != "" || s.View.Refs.To != "") {
-		parts = append(parts, t.fg(cDim).Render(shortRef(s.View.Refs.From))+
-			t.fg(cBorder).Render(" → ")+t.fg(cDim).Render(shortRef(s.View.Refs.To)))
 	}
 	return titleBarLine(strings.Join(parts, sep), sessionBadge(s, t), cols)
 }
@@ -543,25 +572,40 @@ func shortRef(ref string) string {
 	return r
 }
 
-func layoutSegment(s State) string {
-	if s.Layout == LayoutAuto {
-		return "auto (" + layoutLabel(effectiveLayout(s)) + ")"
-	}
-	return layoutLabel(s.Layout)
+// layoutSegment is the layout chip in the title bar. The name and its colour
+// carry the state together, so the bar reads as one word instead of a label
+// plus a value.
+func layoutSegment(s State, t theme) string {
+	return t.bold(layoutColor(s.Layout)).Render(layoutTitle(s.Layout))
 }
 
-// layoutLabel is the footer name of one layout value. none reads as a file
-// view because that is what it shows.
-func layoutLabel(layout string) string {
+// layoutTitle is the human name of one layout value. none reads as a file view
+// because that is what it shows.
+func layoutTitle(layout string) string {
 	switch layout {
 	case LayoutNone, "file":
-		return "none (file)"
+		return "File view"
 	case LayoutSplit:
-		return LayoutSplit
+		return "Split view"
 	case LayoutAuto:
-		return LayoutAuto
+		return "Auto view"
 	default: // "", stacked and the legacy unified value
-		return LayoutStacked
+		return "Stacked view"
+	}
+}
+
+// layoutColor maps a layout onto the palette so each view is recognisable at a
+// glance: stacked reuses the hunk colour, split the file colour.
+func layoutColor(layout string) string {
+	switch layout {
+	case LayoutNone, "file":
+		return cAdd
+	case LayoutSplit:
+		return cFile
+	case LayoutAuto:
+		return cAgent
+	default:
+		return cHunk
 	}
 }
 
@@ -571,9 +615,9 @@ func layoutLabel(layout string) string {
 func repliesSegment(s State, t theme) string {
 	icon, color := "\uf06e", cAdd
 	if !s.AgentReplies {
-		icon, color = "\uf070", cBorder
+		icon, color = "\uf070", cDim
 	}
-	return t.fg(cBorder).Render("replies ") + t.fg(color).Render(icon)
+	return t.fg(cDim).Render("replies ") + t.fg(color).Render(icon)
 }
 
 type keybind struct {
@@ -592,9 +636,9 @@ func keybindContextEntries(s State) []keybind {
 func keybindContextEntriesNoTests(s State) []keybind {
 	switch {
 	case s.Expanded != nil:
-		return []keybind{{"esc", "close"}}
+		return []keybind{{"j/k", "move"}, {"space", "fold"}, {"enter", "fold"}, {"esc", "close"}}
 	case s.SubmenuOpen:
-		entries := commentSubmenuEntries()
+		entries := submenuEntriesOf(s.SubmenuKind)
 		out := make([]keybind, 0, len(entries))
 		for _, e := range entries {
 			out = append(out, keybind{e.key, e.desc})
@@ -613,23 +657,22 @@ func keybindContextEntriesNoTests(s State) []keybind {
 		return []keybind{
 			{"j/k", "move"}, {"enter", "open"}, {"esc", "back"}, {"{/}", "file"},
 			{"c", "comment file"}, {"e", "explorer"},
-			{"E", "edit"}, {"C", "comments"}, {"i", "info"}, {"/ n/N", "search"},
-			{"v", "layout"}, {"tab", "scope"}, {"a", "replies"},
+			{"E", "edit"}, {"C", "comments"}, {"/ n/N", "search"},
+			{"v", "Visuals"}, {"tab", "scope"},
 		}
 	case s.Focus == PaneQueue:
 		return []keybind{
 			{"j/k", "move"}, {"enter", "jump"}, {"space", "thread"}, {"esc", "close"}, {"x", "delete"},
 			{"c", "comment"}, {"C", "comments"},
-			{"e", "explorer"}, {"E", "edit"}, {"i", "info"}, {"/ n/N", "search"},
-			{"v", "layout"}, {"tab", "scope"}, {"a", "replies"},
+			{"e", "explorer"}, {"E", "edit"}, {"/ n/N", "search"},
+			{"v", "Visuals"}, {"tab", "scope"},
 		}
 	default:
 		return []keybind{
 			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"pgup/pgdn", "10 lines"}, {"c", "comment"}, {"C", "comments"},
 			{"[/]", "comment"}, {"E", "edit"}, {"x", "del"},
 			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"}, {"esc", "back"},
-			{"i", "info"},
-			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "scope"}, {"a", "replies"},
+			{"/ n/N", "find"}, {"v", "Visuals"}, {"tab", "scope"},
 		}
 	}
 }
@@ -721,8 +764,11 @@ func renderKeybindRow(entries []keybind, t theme) string {
 func keybindTitle(s State) string {
 	switch {
 	case s.Expanded != nil:
-		return "Keys · Comment detail"
+		return "Keys · Comments"
 	case s.SubmenuOpen:
+		if s.SubmenuKind == SubmenuView {
+			return "Keys · Visuals"
+		}
 		return "Keys · Comment menu"
 	case s.PickerOpen:
 		return "Keys · Commit hashes"
@@ -1077,6 +1123,10 @@ func renderContentPane(s State, w, h int, t theme) []string {
 		// Every file comment is reachable with x, so the footer shows which
 		// one is current instead of silently dropping the rest.
 		idx := clamp(s.FileCommentCursor, 0, len(fc)-1)
+		if s.Expanded != nil {
+			// While the overlay is open its cursor owns the position.
+			idx = clamp(s.ExpandedCursor, 0, len(fc)-1)
+		}
 		footerLeft += commentBadge(fc[idx], t)
 		if len(fc) > 1 {
 			footerLeft += t.fg(cDim).Render(fmt.Sprintf(" %d/%d", idx+1, len(fc)))

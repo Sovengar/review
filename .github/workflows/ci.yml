@@ -221,13 +221,15 @@ jobs:
           fi
           echo "calibrated: $(grep -cvE '^[[:space:]]*(#|$)' .mutation-allowlist) allowlisted mutants"
 
-      # Fetches the base ref even on a shallow clone.
+      # The base ref must carry history. A `--depth=1` fetch grafts it, and
+      # `git diff <base>...HEAD` then dies with "no merge base", which the gate
+      # reports as "no measurement" - a red that says nothing about the change.
       - name: Resolve mutation scope
         run: |
           set -euo pipefail
-          echo "base=$MUTATE_BASE"
-          git fetch --no-tags --depth=1 origin "+refs/heads/${{ github.base_ref || github.event.repository.default_branch }}:refs/remotes/origin/${{ github.base_ref || github.event.repository.default_branch }}" || \
-            echo "could not fetch base ref; continuing with what is present"
+          base="${{ github.base_ref || github.event.repository.default_branch }}"
+          echo "base=origin/$base"
+          git fetch --no-tags origin "+refs/heads/$base:refs/remotes/origin/$base"
 
       # One step that measures and decides: the exit code is the verdict.
       - name: Mutate and gate

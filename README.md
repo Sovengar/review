@@ -35,12 +35,58 @@ discarded alternatives and the temp-index invariant.
 ## Build and test
 
 ```sh
-go build ./...
-go test ./...
+make build            # bin/review
+make test             # go vet + go test -race -count=1
+make fmt-check        # gofmt only: seconds, no network
+make lint             # golangci-lint, version pinned in the Makefile
+make vuln             # govulncheck, version pinned in the Makefile
+make pre-push         # the CI commit stage, in CI's order
 ```
 
 No network is required at runtime. The core uses git plumbing; the cockpit uses
 the terminal only.
+
+## Pipeline
+
+One workflow, `.github/workflows/ci.yml`, for every commit: every branch push runs
+the commit stage, and a non-draft pull request adds the mutation gate. There is no
+second "fast" workflow and no `paths:` filter, so a required check can never be
+left pending by a skipped run.
+
+```mermaid
+flowchart TD
+    A[push to any branch / PR] --> B[Lint: golangci-lint, version pinned]
+    A --> C[Test]
+    C --> C1[build bin/review]
+    C1 --> C2[go test -race + coverage profile]
+    C2 --> C3[smoke: the built binary in a throwaway repo]
+    C3 --> C4[coverage gate: 100% of the diff vs merge-base]
+    C4 --> D{PR, not draft?}
+    D -->|yes| E[Mutation: gremlins on the diff, allowlist, timeouts]
+    G[tag v*] --> H[Release: version check, cross-compile, checksums, immutable]
+```
+
+- **Required checks**: `Lint`, `Test`, `Mutation`.
+  `scripts/setup-repo-protection.sh` derives the contexts from real check runs.
+- **Coverage of the diff, not the total.** `scripts/diff-coverage.sh` demands 100%
+  of the touched statements and prints the project total as information. There is
+  no total floor anywhere.
+- **Mutation of the diff, not the module.** `scripts/mutate.sh` measures
+  `git diff <base>...HEAD`, blocks new survivors found in `.mutation-allowlist`
+  and new hangs not recorded in `.mutation-timeouts`. "Could not measure" is a red
+  verdict, never a skip.
+- **Release from a tag only.** `.github/workflows/release.yml` refuses a tag that
+  is not reachable from the default branch, refuses a version that already has a
+  release, refuses a tag that disagrees with `cli.Version`, publishes four static
+  binaries plus `checksums.txt`. Known gap: it rebuilds instead of promoting the
+  binary CI tested.
+- **Local loop.** `make pre-push` replays the commit stage in the same order.
+  `make hooks` wires `.githooks/`: `pre-commit` is gofmt + vet (seconds),
+  `pre-push` is opt-in (`git config hooks.prepush true`, or `PREPUSH=1 git push`)
+  and calls `make pre-push`. CI stays the authority.
+- **Remote verdict.** `make watch-ci` (or `scripts/watch-ci.sh [PR|branch]`) blocks
+  on the forge and exits `0` green, `1` red, `2` could not watch, so it works as a
+  background job instead of manual polling.
 
 ## Core commands
 
@@ -247,12 +293,14 @@ re-derives the session id from Pi's session file on every hook.
 ## Smoke test
 
 ```sh
-scripts/smoke.sh
+make smoke            # builds bin/review, then runs it
+scripts/smoke.sh bin/review
 ```
 
-It builds a temporary binary, creates a temporary git repository, captures
-snapshots, opens `turn`, comments, builds a bundle, cleans refs, and verifies no
-user ref moved.
+It takes the built binary (never the sources), creates a throwaway git
+repository, captures snapshots, opens `turn`, comments, builds a bundle, checks
+that the error paths exit non-zero, cleans refs, and verifies that no user ref and
+no HEAD moved.
 
 ## Toolchain
 

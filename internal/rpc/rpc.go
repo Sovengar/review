@@ -13,24 +13,29 @@ import (
 )
 
 type Request struct {
-	V               int    `json:"v"`
-	Type            string `json:"type"`
-	ID              string `json:"id,omitempty"`
-	Session         string `json:"session,omitempty"`
-	Scope           string `json:"scope,omitempty"`
-	Kind            string `json:"kind,omitempty"`
-	Ref             string `json:"ref,omitempty"`
-	Path            string `json:"path,omitempty"`
-	Side            string `json:"side,omitempty"`
-	Start           int    `json:"startLine,omitempty"`
-	End             int    `json:"endLine,omitempty"`
-	Body            string `json:"body,omitempty"`
-	State           string `json:"state,omitempty"`
-	Comment         string `json:"commentId,omitempty"`
-	ContextBefore   string `json:"contextBefore,omitempty"`
-	SelectedText    string `json:"selectedText,omitempty"`
-	ContextAfter    string `json:"contextAfter,omitempty"`
-	HunkFingerprint string `json:"hunkFingerprint,omitempty"`
+	V               int            `json:"v"`
+	Type            string         `json:"type"`
+	ID              string         `json:"id,omitempty"`
+	Session         string         `json:"session,omitempty"`
+	Scope           string         `json:"scope,omitempty"`
+	Kind            string         `json:"kind,omitempty"`
+	Ref             string         `json:"ref,omitempty"`
+	Path            string         `json:"path,omitempty"`
+	Side            string         `json:"side,omitempty"`
+	Start           int            `json:"startLine,omitempty"`
+	End             int            `json:"endLine,omitempty"`
+	Body            string         `json:"body,omitempty"`
+	State           string         `json:"state,omitempty"`
+	Comment         string         `json:"commentId,omitempty"`
+	ContextBefore   string         `json:"contextBefore,omitempty"`
+	SelectedText    string         `json:"selectedText,omitempty"`
+	ContextAfter    string         `json:"contextAfter,omitempty"`
+	HunkFingerprint string         `json:"hunkFingerprint,omitempty"`
+	From            string         `json:"from,omitempty"`
+	To              string         `json:"to,omitempty"`
+	Decision        string         `json:"decision,omitempty"`
+	Summary         string         `json:"summary,omitempty"`
+	Severity        map[string]int `json:"severity,omitempty"`
 }
 
 type Server struct {
@@ -141,6 +146,23 @@ func (s *Server) handle(req Request) (wire.Record, error) {
 			return nil, err
 		}
 		return wire.Ack{OK: true, Message: "comment deleted"}, nil
+	case "verdict_record":
+		if req.Scope == "" {
+			req.Scope = "turn"
+		}
+		return svc.RecordVerdict(review.VerdictInput{
+			Session: req.Session, Scope: req.Scope,
+			Refs:     wire.Refs{From: req.From, To: req.To},
+			Decision: req.Decision, Summary: req.Summary, Severity: req.Severity,
+		})
+	case "verdict_get":
+		return svc.LatestVerdict()
+	case "verdict_list":
+		verdicts, err := svc.ListVerdicts()
+		if err != nil {
+			return nil, err
+		}
+		return wire.Ack{OK: true, Message: fmt.Sprintf("%d verdicts", len(verdicts)), Verdicts: verdicts}, nil
 	case "bundle_build":
 		if req.Scope == "" {
 			req.Scope = "turn"

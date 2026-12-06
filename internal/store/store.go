@@ -31,7 +31,7 @@ func (s *Store) path(parts ...string) string {
 }
 
 func (s *Store) ensure() error {
-	for _, dir := range []string{s.Dir, s.path("sessions"), s.path("comments"), s.path("turns")} {
+	for _, dir := range []string{s.Dir, s.path("sessions"), s.path("comments"), s.path("turns"), s.path("verdicts")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
@@ -308,10 +308,10 @@ func (s *Store) ListComments(session string) ([]wire.Comment, error) {
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].CreatedAt == out[j].CreatedAt {
+		if out[i].TS == out[j].TS {
 			return out[i].ID < out[j].ID
 		}
-		return out[i].CreatedAt < out[j].CreatedAt
+		return out[i].TS < out[j].TS
 	})
 	return out, err
 }
@@ -324,6 +324,114 @@ func (s *Store) DeleteComment(id string) error {
 		}
 		return err
 	})
+}
+
+// validVerdict rejects decisions outside the gate vocabulary and severity
+// keys outside the four swe classes, so a recorded verdict can drive the
+// swe-pipeline cap by class without translation.
+func validVerdict(v wire.Verdict) error {
+	if v.Session == "" {
+		return errors.New("verdict needs a session")
+	}
+	switch v.Decision {
+	case wire.VerdictPass, wire.VerdictFix:
+	default:
+		return fmt.Errorf("invalid verdict decision %q (want pass or fix)", v.Decision)
+	}
+	switch v.Author {
+	case wire.AuthorUser, wire.AuthorAgent:
+	default:
+		return fmt.Errorf("invalid verdict author %q", v.Author)
+	}
+	for key, n := range v.Severity {
+		switch key {
+		case "critical", "high", "medium", "low":
+		default:
+			return fmt.Errorf("invalid severity class %q", key)
+		}
+		if n < 0 {
+			return fmt.Errorf("severity %q must not be negative", key)
+		}
+	}
+	return nil
+}
+
+// SaveVerdict persists one agent-led review verdict. A missing author reads
+// as the agent: verdicts are the agent-led review type's conclusion.
+func (s *Store) SaveVerdict(v wire.Verdict) (wire.Verdict, error) {
+	if v.Author == "" {
+		v.Author = wire.AuthorAgent
+	}
+	if v.ID == "" {
+		v.ID = wire.NewID()
+	}
+	if v.TS == "" {
+		v.TS = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	if err := validVerdict(v); err != nil {
+		return wire.Verdict{}, err
+	}
+	err := s.withLock(true, func() error {
+		data, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			return err
+		}
+		return atomicWrite(s.path("verdicts", v.ID+".json"), append(data, '\n'))
+	})
+	return v, err
+}
+
+func (s *Store) ListVerdicts(session string) ([]wire.Verdict, error) {
+	var out []wire.Verdict
+	err := s.withLock(false, func() error {
+		entries, err := os.ReadDir(s.path("verdicts"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
+				continue
+			}
+			data, err := os.ReadFile(s.path("verdicts", e.Name()))
+			if err != nil {
+				return err
+			}
+			var v wire.Verdict
+			if err := json.Unmarshal(data, &v); err != nil {
+				return fmt.Errorf("read verdict %s: %w", e.Name(), err)
+			}
+			if v.Author == "" {
+				v.Author = wire.AuthorAgent
+			}
+			if session == "" || v.Session == session {
+				out = append(out, v)
+			}
+		}
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TS == out[j].TS {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].TS < out[j].TS
+	})
+	return out, err
+}
+
+// LatestVerdict returns the newest verdict of the session, or an error when
+// none was recorded yet.
+func (s *Store) LatestVerdict(session string) (wire.Verdict, error) {
+	list, err := s.ListVerdicts(session)
+	if err != nil {
+		return wire.Verdict{}, err
+	}
+	if len(list) == 0 {
+		return wire.Verdict{}, fmt.Errorf("no verdict recorded for session %q", session)
+	}
+	return list[len(list)-1], nil
 }
 
 func (s *Store) HandoffPath() string { return s.path("handoff.json") }

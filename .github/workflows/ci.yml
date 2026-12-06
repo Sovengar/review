@@ -1,0 +1,248 @@
+name: CI
+
+# ONE pipeline for every commit, whatever the git hosting thinks a "PR" is.
+#
+# Every branch push runs the commit stage (Lint, Test, and the acceptance smoke on the
+# artifact). A PR adds Mutation on top: it is the only stage too slow to run on a bare
+# branch push, and a draft PR is not ready for it yet.
+#
+# There is no second "fast" workflow: a push to a branch with no PR must get the same
+# signal as a push to a branch with one. Required check contexts are Lint, Test and
+# Mutation (see scripts/setup-repo-protection.sh).
+on:
+  push:
+    # Every branch, main included. Tags are excluded here on purpose: release.yml owns them.
+    branches: ['**']
+  pull_request:
+    # ready_for_review: a draft flipped to ready reports Mutation too.
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+# Least privilege by default; every job inherits this.
+permissions:
+  contents: read
+
+# One group per BRANCH, not per ref: a push and the PR event of the same branch would
+# otherwise run the same stages twice. Sharing the group makes the later run cancel the
+# earlier one. main is exempt from cancellation.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ (github.head_ref || github.ref) != 'refs/heads/main' }}
+
+env:
+  # The Makefile wraps every Go call in `mise exec` for the local loop. A runner has no
+  # mise, so it is told to use the toolchain the job just installed.
+  GO: go
+
+jobs:
+  Lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          # The Makefile is part of the cache key: it holds the linter version.
+          cache-dependency-path: |
+            go.sum
+            Makefile
+      # Formatting first: one second, no network, no typecheck. A formatting break is
+      # named before the linter can fail for an unrelated reason.
+      - name: Format check
+        run: make fmt-check
+      # Same path as `make lint` locally: golangci-lint pinned in the Makefile.
+      - name: Lint
+        run: make lint
+
+  # Its own job, deliberately: the scan reaches the vulnerability database over the
+  # network, so a database outage must not red the required `Lint` check and hide the
+  # formatting result. It is NOT a required context for the same reason: a checker that
+  # depends on the internet is not a gate. Locally: `make vuln`.
+  Vuln:
+    name: Vuln
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          # The Makefile holds GOVULNCHECK_VERSION, so it is part of the cache key.
+          cache-dependency-path: |
+            go.sum
+            Makefile
+      # Same pinned version as the Makefile: v1.1.4.
+      - name: Vulnerability scan
+        run: make vuln
+
+  Test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the coverage gate uses `git merge-base <base> HEAD`.
+          fetch-depth: 0
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      # Build FIRST, once. Everything downstream tests this file, so a green Test means the
+      # artifact works, not merely that the sources compile.
+      - name: Build artifact
+        run: make build
+      # The same suite as `make test` (`go test -race -count=1 ./...`), plus an atomic
+      # coverage profile for the gate below.
+      - name: Unit tests
+        run: go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+      # The acceptance stage: the real binary, in a throwaway git repository, asserting the
+      # CLI contract both ways (happy path and error exits). Seconds, not minutes.
+      - name: Acceptance smoke (built artifact)
+        run: scripts/smoke.sh bin/review
+      # 100% of the touched lines against the merge-base. There is no project-total floor.
+      - name: Coverage gate
+        run: |
+          set -euo pipefail
+          if [ ! -f coverage.out ]; then
+            echo "::error::no coverage.out (the tests did not produce it)"
+            exit 1
+          fi
+          base="origin/${{ github.event.pull_request.base.ref || 'main' }}"
+          if ! git rev-parse --verify --quiet "$base" >/dev/null; then
+            base="${{ github.event.pull_request.base.ref || 'main' }}"
+          fi
+          merge_base="$(git merge-base "$base" HEAD)"
+          if [ -z "$merge_base" ]; then
+            echo "::error::no merge-base between HEAD and $base"
+            exit 1
+          fi
+          echo "diff against the merge-base $merge_base ($base)"
+          scripts/diff-coverage.sh coverage.out "$merge_base" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The release set CI builds is the release set CI publishes: release.yml downloads
+      # Linux only: internal/tui uses unix.TCGETS/TCSETS, which x/sys/unix does not define
+      # on darwin, so a darwin target does not compile (measured here, not assumed).
+      # this artifact of the green run for the tagged commit instead of rebuilding.
+      - name: Build release set
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64; do
+            os="${target%%/*}"
+            arch="${target##*/}"
+            out="dist/review_${os}_${arch}"
+            echo "building $out"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+              go build -trimpath -ldflags '-s -w' -o "$out" .
+            tar -czf "$out.tar.gz" -C dist "$(basename "$out")"
+            rm "$out"
+          done
+          cd dist && sha256sum ./*.tar.gz > checksums.txt
+          cat checksums.txt
+      - name: Upload release set
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: review-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  # -- Mutation ---------------------------------------------------------
+  # Measured and decided by scripts/mutate.sh; this file carries paths, refs and budget.
+  # No `needs:` and no `continue-on-error`; the only `if:` is the event gate below.
+
+  Mutation:
+    # Only on a non-draft PR; the fail-vs-skip decision lives in scripts/mutate.sh.
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    name: Mutation
+    # Always reports; calibration is a step of this job, and a red says how to fix it.
+    runs-on: ubuntu-24.04
+    # 13m ceiling + 600s reserve < 25m job; scripts/mutate.sh asserts the chain.
+    timeout-minutes: 25
+    env:
+      # Base = merge-base of the branch the PR targets.
+      MUTATE_BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+      # Budget, mandatory under --ci: mutate.sh refuses to start without it.
+      MUTATE_CAP: 180s
+      MUTATE_WORKERS: 4
+      MUTATE_STALL: 8m
+      MUTATE_CEILING: 13m
+      MUTATE_JOB_CEILING: 25m
+      # Declared setup reserve: checkout, setup-go, suites, base fetch, warm + dry-run.
+      MUTATE_SETUP_RESERVE: 600s
+    steps:
+      # The clock starts before the checkout: the reserve is measured from here.
+      - name: Mark the job clock
+        run: echo "MUTATE_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the scope is `git diff <base>...HEAD`.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          # go.sum and scripts/mutate.sh are part of the cache key.
+          cache-dependency-path: |
+            go.sum
+            scripts/mutate.sh
+
+      # The two suites of the gate: mutate_test.sh and watchdog_test.sh (~1s).
+      - name: Shell suites
+        run: |
+          set -euo pipefail
+          bash scripts/watchdog_test.sh
+          bash scripts/mutate_test.sh
+
+      # Requires .mutation-allowlist: without it there is nothing to compare survivors with.
+      - name: Calibration
+        run: |
+          set -euo pipefail
+          if [ ! -f .mutation-allowlist ]; then
+            echo "::error title=Mutation testing not calibrated::.mutation-allowlist is missing, so the gate cannot run and no surviving mutant is being detected. Seed it with: make mutate, then commit .mutation-allowlist"
+            exit 1
+          fi
+          echo "calibrated: $(grep -cvE '^[[:space:]]*(#|$)' .mutation-allowlist) allowlisted mutants"
+
+      # Fetches the base ref even on a shallow clone.
+      - name: Resolve mutation scope
+        run: |
+          set -euo pipefail
+          echo "base=$MUTATE_BASE"
+          git fetch --no-tags --depth=1 origin "+refs/heads/${{ github.base_ref || github.event.repository.default_branch }}:refs/remotes/origin/${{ github.base_ref || github.event.repository.default_branch }}" || \
+            echo "could not fetch base ref; continuing with what is present"
+
+      # One step that measures and decides: the exit code is the verdict.
+      - name: Mutate and gate
+        id: mutate
+        run: |
+          scripts/mutate.sh --diff --ci --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mutation-report-${{ github.event.pull_request.number || github.run_id }}
+          # The report and the run log of the step above.
+          path: |
+            ${{ steps.mutate.outputs.report }}
+            ${{ steps.mutate.outputs.run_log }}
+          if-no-files-found: ignore
+          retention-days: 14

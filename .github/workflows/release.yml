@@ -1,0 +1,130 @@
+name: Release
+
+# The CD half of the pipeline: a tag is the only way to publish, and the bytes published
+# are the ones CI built, smoke-tested and uploaded for that same commit. Downloading them
+# and NOT rebuilding is the difference between "we tested this" and "we hope this matches".
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release (must already be pushed)
+        required: true
+
+# Least privilege by default; the Release job needs to write the release only.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GO: go
+
+jobs:
+  Release:
+    name: Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      # Reading the CI run's artifacts of this commit needs it.
+      actions: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the tag must be proven reachable from the default branch.
+          fetch-depth: 0
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      # A tag on an unmerged commit would publish code that never passed the gate.
+      - name: Tag is on the default branch
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          git fetch --no-tags origin "${{ github.event.repository.default_branch }}"
+          if ! git merge-base --is-ancestor "refs/tags/$TAG" "FETCH_HEAD"; then
+            echo "::error::$TAG is not reachable from ${{ github.event.repository.default_branch }}; refusing to publish"
+            exit 1
+          fi
+
+      # Refuses to overwrite: a published version is immutable.
+      - name: Refuse to republish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists; published versions are immutable"
+            exit 1
+          fi
+
+      # Promotion, not a rebuild: the release set of the successful CI run for exactly
+      # this commit. No green run means nothing proven to publish, which is a red.
+      - name: Download the tested release set
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          run_id="$(gh run list --workflow ci.yml --commit "$SHA" --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [ -z "$run_id" ]; then
+            echo "::error::no successful CI run for $SHA; tag a commit whose CI is green"
+            exit 1
+          fi
+          echo "promoting the release set of CI run $run_id"
+          mkdir -p dist
+          gh run download "$run_id" -n review-dist -D dist
+          # The sums travel with the artifact; a corrupted download must not be shipped.
+          ( cd dist && sha256sum -c checksums.txt )
+
+      # The version lives in the source (cli.Version), so the tag and the binary can
+      # disagree. A release whose `review version` reports another number is a release
+      # nobody can place, so the mismatch is refused here instead of shipped.
+      - name: Tag matches the tested binary
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          tar -xzf dist/review_linux_amd64.tar.gz -C "$tmp"
+          got="$("$tmp/review" version | sed -n 's/.*"message":"\([^"]*\)".*/\1/p')"
+          if [ "v$got" != "$TAG" ]; then
+            echo "::error::the tag is $TAG but the tested binary reports v$got; bump cli.Version or retag"
+            exit 1
+          fi
+          echo "version $got matches $TAG"
+
+      # Names carry the tag (the CI artifact was built before the tag existed) and the
+      # sums are recomputed over the renamed files, so a downloader can verify them.
+      - name: Stamp the tag into the names and the sums
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in review_*.tar.gz; do
+            base="${f%.tar.gz}"        # review_linux_amd64
+            arch="${base#review_}"      # linux_amd64
+            mv "$f" "review_${TAG}_${arch}.tar.gz"
+          done
+          rm -f checksums.txt
+          sha256sum ./*.tar.gz > checksums.txt
+          cat checksums.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/*.tar.gz dist/checksums.txt \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag

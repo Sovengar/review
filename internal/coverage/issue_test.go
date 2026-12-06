@@ -17,7 +17,7 @@ func fakeBinary(t *testing.T, dir, name, script string) {
 
 func TestLoadIssueGitHubThroughGH(t *testing.T) {
 	dir := t.TempDir()
-	fakeBinary(t, dir, "gh", `echo '{"title":"Link visit with vet","body":"ACCEPTANCE CRITERIA\n- The vet is optional."}'`)
+	fakeBinary(t, dir, "gh", `printf '%s\n' '{"title":"Link visit with vet","body":"ACCEPTANCE CRITERIA\n- The vet is optional."}'`)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	iss, err := LoadIssue("gh:37")
@@ -69,7 +69,7 @@ func TestLoadIssueURLs(t *testing.T) {
 
 func TestLoadIssueGitLabThroughGlab(t *testing.T) {
 	dir := t.TempDir()
-	fakeBinary(t, dir, "glab", `echo '{"title":"Vet","description":"ACCEPTANCE CRITERIA\n- x"}'`)
+	fakeBinary(t, dir, "glab", `printf '%s\n' '{"title":"Vet","description":"ACCEPTANCE CRITERIA\n- x"}'`)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	iss, err := LoadIssue("glab:4")

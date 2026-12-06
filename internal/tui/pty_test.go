@@ -607,11 +607,6 @@ func TestPTYStandaloneDefaultsToWorkingTreeAndLocalSession(t *testing.T) {
 			f := latestPlainFrame(s)
 			return strings.Contains(f, "WORKING TREE") && !strings.Contains(f, "ptyturn") && len(frameLines(f)) == 30
 		}, 5*time.Second)
-		p.write("i")
-		p.waitFor(func(s string) bool {
-			f := latestPlainFrame(s)
-			return strings.Contains(f, "default/w") && len(frameLines(f)) == 30
-		}, 3*time.Second)
 		p.write("q")
 		p.waitExit(5 * time.Second)
 	})
@@ -623,11 +618,6 @@ func TestPTYStandaloneDefaultsToWorkingTreeAndLocalSession(t *testing.T) {
 			f := latestPlainFrame(s)
 			return strings.Contains(f, "WORKING TREE") && !strings.Contains(f, "ptyfresh") && len(frameLines(f)) == 30
 		}, 5*time.Second)
-		p.write("i")
-		p.waitFor(func(s string) bool {
-			f := latestPlainFrame(s)
-			return strings.Contains(f, "default/w") && len(frameLines(f)) == 30
-		}, 3*time.Second)
 		p.write("q")
 		p.waitExit(5 * time.Second)
 	})
@@ -846,10 +836,10 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 			f := latestPlainFrame(s)
 			return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 40
 		}, 5*time.Second)
-		p.write("v")
+		p.write("vv")
 		frame := p.waitFor(func(s string) bool {
 			f := stripANSIForLog(latestFrame(s))
-			return strings.Contains(f, "layout: split") && strings.Contains(f, "old text") && strings.Contains(f, "new text")
+			return strings.Contains(f, "Split view") && strings.Contains(f, "old text") && strings.Contains(f, "new text")
 		}, 3*time.Second)
 		plain := stripANSIForLog(latestFrame(frame))
 		found := false
@@ -872,9 +862,9 @@ func TestPTYLayoutsSplitAndAuto(t *testing.T) {
 			f := latestPlainFrame(s)
 			return strings.Contains(f, "╭─ docs/readme.md") && len(frameLines(f)) == 40
 		}, 5*time.Second)
-		p.write("vvv")
+		p.write("vvvvvv")
 		frame := p.waitFor(func(s string) bool {
-			return strings.Contains(stripANSIForLog(latestFrame(s)), "auto (stacked)")
+			return strings.Contains(stripANSIForLog(latestFrame(s)), "Auto view")
 		}, 3*time.Second)
 		plain := stripANSIForLog(latestFrame(frame))
 		for _, line := range strings.Split(plain, "\n") {

@@ -1,0 +1,211 @@
+# .mutation-allowlist - surviving (LIVED) mutants accepted as already known.
+#
+# SCOPE: only the packages inside the mutation gate scope (see MUTATE_EXCLUDE in the
+# Makefile). The root package is excluded: it is the entry point and the CLI wiring, and
+# the acceptance smoke covers its behaviour. Mutants outside this scope never run,
+# so they can never appear here.
+#
+# Format:  <MUTATOR> <file>:<line>
+#
+# === MEASURED BASELINE, 2026-12-05 ===========================================
+# Measured by `scripts/mutate.sh --diff` against main, gremlins v0.7.0, 8 workers:
+# 562 mutants measured, 391 killed, 171 lived on 157 distinct lines, 63 not covered,
+# 12 timed out. Test efficacy 69.57%, mutator coverage 89.92%.
+#
+# These entries are DEBT, not approval. They exist so the gate can block NEW survivors
+# from the day it is switched on; the teardown is to delete an entry together with the
+# test that kills it. The shape to expect, in the order worth attacking:
+#
+#   1. tui rendering (render.go 65, model.go 40, emph.go 37): layout arithmetic whose
+#      boundary mutants produce the same frame for the widths the tests use. Killed by a
+#      table test that asserts a width exactly on the boundary, not one pixel past it.
+#   2. gitx diff parsing (diff.go 5): hunk-header boundaries. Killed by a fixture with
+#      -U0 context and a zero-length hunk.
+#   3. Everything else (bundle, store, cli, review, snapshot): a handful of entries, each
+#      one a missing assertion in a test that already exists.
+#
+# A survivor outside this list is a red. That is the whole point of the file.
+# ============================================================================
+
+# internal/bundle/bundle.go (5)
+CONDITIONALS_NEGATION internal/bundle/bundle.go:108
+CONDITIONALS_NEGATION internal/bundle/bundle.go:171
+CONDITIONALS_NEGATION internal/bundle/bundle.go:271
+CONDITIONALS_NEGATION internal/bundle/bundle.go:275
+
+# internal/cli/coverage.go (1)
+CONDITIONALS_BOUNDARY internal/cli/coverage.go:22
+
+# internal/cli/root.go (4)
+ARITHMETIC_BASE internal/cli/root.go:906
+CONDITIONALS_NEGATION internal/cli/root.go:1001
+CONDITIONALS_NEGATION internal/cli/root.go:1077
+CONDITIONALS_NEGATION internal/cli/root.go:810
+
+# internal/gitx/diff.go (5)
+ARITHMETIC_BASE internal/gitx/diff.go:374
+CONDITIONALS_BOUNDARY internal/gitx/diff.go:301
+CONDITIONALS_BOUNDARY internal/gitx/diff.go:366
+CONDITIONALS_BOUNDARY internal/gitx/diff.go:374
+INVERT_NEGATIVES internal/gitx/diff.go:374
+
+# internal/review/bundle.go (1)
+CONDITIONALS_NEGATION internal/review/bundle.go:25
+
+# internal/review/service.go (2)
+CONDITIONALS_NEGATION internal/review/service.go:339
+
+# internal/snapshot/snapshot.go (1)
+CONDITIONALS_BOUNDARY internal/snapshot/snapshot.go:318
+
+# internal/store/store.go (5)
+CONDITIONALS_BOUNDARY internal/store/store.go:386
+CONDITIONALS_BOUNDARY internal/store/store.go:453
+CONDITIONALS_NEGATION internal/store/store.go:345
+CONDITIONALS_NEGATION internal/store/store.go:440
+CONDITIONALS_NEGATION internal/store/store.go:450
+
+# internal/tui/emph.go (37)
+ARITHMETIC_BASE internal/tui/emph.go:224
+ARITHMETIC_BASE internal/tui/emph.go:279
+ARITHMETIC_BASE internal/tui/emph.go:296
+ARITHMETIC_BASE internal/tui/emph.go:324
+ARITHMETIC_BASE internal/tui/emph.go:62
+ARITHMETIC_BASE internal/tui/emph.go:65
+CONDITIONALS_BOUNDARY internal/tui/emph.go:122
+CONDITIONALS_BOUNDARY internal/tui/emph.go:144
+CONDITIONALS_BOUNDARY internal/tui/emph.go:214
+CONDITIONALS_BOUNDARY internal/tui/emph.go:221
+CONDITIONALS_BOUNDARY internal/tui/emph.go:224
+CONDITIONALS_BOUNDARY internal/tui/emph.go:243
+CONDITIONALS_BOUNDARY internal/tui/emph.go:249
+CONDITIONALS_BOUNDARY internal/tui/emph.go:279
+CONDITIONALS_BOUNDARY internal/tui/emph.go:293
+CONDITIONALS_BOUNDARY internal/tui/emph.go:297
+CONDITIONALS_BOUNDARY internal/tui/emph.go:300
+CONDITIONALS_BOUNDARY internal/tui/emph.go:331
+CONDITIONALS_BOUNDARY internal/tui/emph.go:333
+CONDITIONALS_BOUNDARY internal/tui/emph.go:336
+CONDITIONALS_BOUNDARY internal/tui/emph.go:375
+CONDITIONALS_BOUNDARY internal/tui/emph.go:61
+CONDITIONALS_BOUNDARY internal/tui/emph.go:64
+CONDITIONALS_BOUNDARY internal/tui/emph.go:83
+CONDITIONALS_NEGATION internal/tui/emph.go:249
+CONDITIONALS_NEGATION internal/tui/emph.go:292
+CONDITIONALS_NEGATION internal/tui/emph.go:342
+CONDITIONALS_NEGATION internal/tui/emph.go:359
+CONDITIONALS_NEGATION internal/tui/emph.go:375
+CONDITIONALS_NEGATION internal/tui/emph.go:61
+CONDITIONALS_NEGATION internal/tui/emph.go:64
+CONDITIONALS_NEGATION internal/tui/emph.go:97
+
+# internal/tui/model.go (40)
+ARITHMETIC_BASE internal/tui/model.go:1033
+ARITHMETIC_BASE internal/tui/model.go:1098
+ARITHMETIC_BASE internal/tui/model.go:1198
+ARITHMETIC_BASE internal/tui/model.go:1242
+ARITHMETIC_BASE internal/tui/model.go:1471
+ARITHMETIC_BASE internal/tui/model.go:1556
+ARITHMETIC_BASE internal/tui/model.go:533
+ARITHMETIC_BASE internal/tui/model.go:878
+ARITHMETIC_BASE internal/tui/model.go:948
+ARITHMETIC_BASE internal/tui/model.go:974
+ARITHMETIC_BASE internal/tui/model.go:998
+CONDITIONALS_BOUNDARY internal/tui/model.go:1006
+CONDITIONALS_BOUNDARY internal/tui/model.go:1032
+CONDITIONALS_BOUNDARY internal/tui/model.go:1098
+CONDITIONALS_BOUNDARY internal/tui/model.go:1468
+CONDITIONALS_BOUNDARY internal/tui/model.go:1555
+CONDITIONALS_BOUNDARY internal/tui/model.go:408
+CONDITIONALS_BOUNDARY internal/tui/model.go:513
+CONDITIONALS_BOUNDARY internal/tui/model.go:532
+CONDITIONALS_NEGATION internal/tui/model.go:1006
+CONDITIONALS_NEGATION internal/tui/model.go:1083
+CONDITIONALS_NEGATION internal/tui/model.go:1090
+CONDITIONALS_NEGATION internal/tui/model.go:1098
+CONDITIONALS_NEGATION internal/tui/model.go:1468
+CONDITIONALS_NEGATION internal/tui/model.go:1555
+CONDITIONALS_NEGATION internal/tui/model.go:511
+CONDITIONALS_NEGATION internal/tui/model.go:909
+CONDITIONALS_NEGATION internal/tui/model.go:934
+CONDITIONALS_NEGATION internal/tui/model.go:993
+INVERT_NEGATIVES internal/tui/model.go:1033
+INVERT_NEGATIVES internal/tui/model.go:1198
+INVERT_NEGATIVES internal/tui/model.go:1242
+INVERT_NEGATIVES internal/tui/model.go:533
+INVERT_NEGATIVES internal/tui/model.go:878
+INVERT_NEGATIVES internal/tui/model.go:948
+INVERT_NEGATIVES internal/tui/model.go:974
+INVERT_NEGATIVES internal/tui/model.go:998
+
+# internal/tui/render.go (65)
+ARITHMETIC_BASE internal/tui/render.go:1125
+ARITHMETIC_BASE internal/tui/render.go:1128
+ARITHMETIC_BASE internal/tui/render.go:1412
+ARITHMETIC_BASE internal/tui/render.go:1789
+ARITHMETIC_BASE internal/tui/render.go:1790
+ARITHMETIC_BASE internal/tui/render.go:237
+ARITHMETIC_BASE internal/tui/render.go:245
+ARITHMETIC_BASE internal/tui/render.go:258
+ARITHMETIC_BASE internal/tui/render.go:265
+ARITHMETIC_BASE internal/tui/render.go:268
+ARITHMETIC_BASE internal/tui/render.go:280
+ARITHMETIC_BASE internal/tui/render.go:292
+ARITHMETIC_BASE internal/tui/render.go:295
+ARITHMETIC_BASE internal/tui/render.go:296
+ARITHMETIC_BASE internal/tui/render.go:300
+ARITHMETIC_BASE internal/tui/render.go:307
+ARITHMETIC_BASE internal/tui/render.go:476
+CONDITIONALS_BOUNDARY internal/tui/render.go:1131
+CONDITIONALS_BOUNDARY internal/tui/render.go:1289
+CONDITIONALS_BOUNDARY internal/tui/render.go:1511
+CONDITIONALS_BOUNDARY internal/tui/render.go:1701
+CONDITIONALS_BOUNDARY internal/tui/render.go:1790
+CONDITIONALS_BOUNDARY internal/tui/render.go:1793
+CONDITIONALS_BOUNDARY internal/tui/render.go:1796
+CONDITIONALS_BOUNDARY internal/tui/render.go:241
+CONDITIONALS_BOUNDARY internal/tui/render.go:259
+CONDITIONALS_BOUNDARY internal/tui/render.go:262
+CONDITIONALS_BOUNDARY internal/tui/render.go:265
+CONDITIONALS_BOUNDARY internal/tui/render.go:269
+CONDITIONALS_BOUNDARY internal/tui/render.go:275
+CONDITIONALS_BOUNDARY internal/tui/render.go:311
+CONDITIONALS_BOUNDARY internal/tui/render.go:316
+CONDITIONALS_BOUNDARY internal/tui/render.go:334
+CONDITIONALS_BOUNDARY internal/tui/render.go:338
+CONDITIONALS_BOUNDARY internal/tui/render.go:476
+CONDITIONALS_BOUNDARY internal/tui/render.go:480
+CONDITIONALS_BOUNDARY internal/tui/render.go:492
+CONDITIONALS_NEGATION internal/tui/render.go:1511
+CONDITIONALS_NEGATION internal/tui/render.go:1750
+CONDITIONALS_NEGATION internal/tui/render.go:1784
+CONDITIONALS_NEGATION internal/tui/render.go:1790
+CONDITIONALS_NEGATION internal/tui/render.go:259
+CONDITIONALS_NEGATION internal/tui/render.go:265
+CONDITIONALS_NEGATION internal/tui/render.go:269
+CONDITIONALS_NEGATION internal/tui/render.go:283
+CONDITIONALS_NEGATION internal/tui/render.go:311
+CONDITIONALS_NEGATION internal/tui/render.go:326
+CONDITIONALS_NEGATION internal/tui/render.go:480
+INVERT_NEGATIVES internal/tui/render.go:1128
+INVERT_NEGATIVES internal/tui/render.go:1412
+INVERT_NEGATIVES internal/tui/render.go:1789
+INVERT_NEGATIVES internal/tui/render.go:1790
+INVERT_NEGATIVES internal/tui/render.go:258
+INVERT_NEGATIVES internal/tui/render.go:265
+INVERT_NEGATIVES internal/tui/render.go:268
+INVERT_NEGATIVES internal/tui/render.go:292
+INVERT_NEGATIVES internal/tui/render.go:295
+INVERT_NEGATIVES internal/tui/render.go:296
+INVERT_NEGATIVES internal/tui/render.go:307
+INVERT_NEGATIVES internal/tui/render.go:311
+INVERT_NEGATIVES internal/tui/render.go:476
+
+# internal/tui/runner.go (3)
+CONDITIONALS_BOUNDARY internal/tui/runner.go:34
+CONDITIONALS_BOUNDARY internal/tui/runner.go:37
+CONDITIONALS_BOUNDARY internal/tui/runner.go:40
+
+# internal/tui/tree.go (2)
+ARITHMETIC_BASE internal/tui/tree.go:84
+INVERT_NEGATIVES internal/tui/tree.go:84

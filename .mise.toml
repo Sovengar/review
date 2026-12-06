@@ -1,0 +1,8 @@
+# Local Go toolchain, pinned to the latest release and the version go.mod asks
+# for (CI reads the same directive with `go-version-file: go.mod`).
+#
+# Why pin at all, with the global `go = "latest"`: the pin makes the module's
+# toolchain explicit and reproducible per repo. The Makefiles resolve it with
+# `mise which go`, so it holds even when mise's shims are not first in PATH.
+[tools]
+go = "1.27.4"

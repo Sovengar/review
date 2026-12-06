@@ -57,7 +57,7 @@ func TestHelpAndUsageErrorSurface(t *testing.T) {
 	if code := Run([]string{"help"}, &out, &errb); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	if !strings.Contains(errb.String(), "review diff") || !strings.Contains(errb.String(), "Cockpit keys") {
+	if !strings.Contains(errb.String(), "review show") || !strings.Contains(errb.String(), "review save") || !strings.Contains(errb.String(), "Cockpit keys") {
 		t.Fatalf("help text incomplete:\n%s", errb.String())
 	}
 	err := usage("bad %s", "thing")

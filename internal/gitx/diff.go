@@ -1,9 +1,12 @@
 package gitx
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"os/exec"
 	"path"
 	"strconv"
 	"strings"
@@ -272,6 +275,7 @@ func (r *Repo) TreeFiles(ref string) ([]TreeFile, error) {
 		return nil, err
 	}
 	var files []TreeFile
+	var probe []int
 	for _, rec := range strings.Split(out, "\x00") {
 		rec = strings.TrimPrefix(rec, "\n")
 		if rec == "" {
@@ -289,12 +293,92 @@ func (r *Repo) TreeFiles(ref string) ([]TreeFile, error) {
 		tf := TreeFile{Path: file, Size: size}
 		if size > MaxBlobSize {
 			tf.TooLarge = true
-		} else if data, err := r.ReadBlob(ref, file); err == nil && IsBinary(data) {
-			tf.Binary = true
+		} else {
+			probe = append(probe, len(files))
 		}
 		files = append(files, tf)
 	}
+	if len(probe) > 0 {
+		paths := make([]string, len(probe))
+		for i, idx := range probe {
+			paths[i] = files[idx].Path
+		}
+		binaries := r.batchBinaries(ref, paths)
+		for i, idx := range probe {
+			files[idx].Binary = binaries[i]
+		}
+	}
 	return files, nil
+}
+
+// batchBinaries reports the binary flag of every path in one pass, through a
+// single long-lived git cat-file --batch process. One cat-file per file costs
+// a whole process spawn, and a repository with a few hundred tracked files
+// spent ~1.7 s of every cockpit open on those spawns alone.
+//
+// Only BinaryProbe bytes of each blob are inspected; the rest is drained so
+// the next header stays aligned. A missing object or a non-blob entry loses
+// its own flag and nothing else, which keeps the old best-effort behaviour.
+func (r *Repo) batchBinaries(ref string, paths []string) []bool {
+	flags := make([]bool, len(paths))
+	cmd := exec.Command("git", "cat-file", "--batch", "--buffer")
+	cmd.Dir = r.Root
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return flags
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return flags
+	}
+	if err := cmd.Start(); err != nil {
+		return flags
+	}
+	go func() {
+		w := bufio.NewWriter(stdin)
+		for _, p := range paths {
+			fmt.Fprintf(w, "%s:%s\n", ref, p)
+		}
+		_ = w.Flush()
+		_ = stdin.Close()
+	}()
+	br := bufio.NewReaderSize(stdout, 64<<10)
+	probe := make([]byte, BinaryProbe)
+	for i := range paths {
+		header, err := br.ReadString('\n')
+		if err != nil {
+			break
+		}
+		// "<oid> <type> <size>", or "<spec> missing" for an absent object.
+		fields := strings.Fields(header)
+		if len(fields) != 3 {
+			continue
+		}
+		size, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil || size < 0 {
+			break
+		}
+		if fields[1] != "blob" {
+			_, _ = io.CopyN(io.Discard, br, size+1)
+			continue
+		}
+		n := int64(len(probe))
+		if size < n {
+			n = size
+		}
+		if _, err := io.ReadFull(br, probe[:n]); err != nil {
+			break
+		}
+		flags[i] = IsBinary(probe[:n])
+		// cat-file terminates the payload with one newline.
+		if rest := size - n + 1; rest > 0 {
+			if _, err := io.CopyN(io.Discard, br, rest); err != nil {
+				break
+			}
+		}
+	}
+	_ = cmd.Wait()
+	return flags
 }
 
 func (r *Repo) ReadFileLines(ref, file string) (wire.File, error) {

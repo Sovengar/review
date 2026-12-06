@@ -48,14 +48,26 @@ func sortComments(comments []wire.Comment) {
 }
 
 func Build(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract) wire.Bundle {
-	return BuildWithCoverage(scope, refs, comments, contracts, nil)
+	return BuildWithVerdictAndCoverage(scope, refs, comments, contracts, nil, nil)
 }
 
 // BuildWithCoverage appends the semantic requirement coverage matrix.
 func BuildWithCoverage(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, cov *wire.CoverageReport) wire.Bundle {
+	return BuildWithVerdictAndCoverage(scope, refs, comments, contracts, cov, nil)
+}
+
+// BuildWithVerdict appends the session's agent verdict section.
+func BuildWithVerdict(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, v *wire.Verdict) wire.Bundle {
+	return BuildWithVerdictAndCoverage(scope, refs, comments, contracts, nil, v)
+}
+
+// BuildWithVerdictAndCoverage is the single bundle sink: it renders the
+// comments, the optional agent verdict section and the optional requirement
+// coverage matrix, and derives the bundle id from the full markdown.
+func BuildWithVerdictAndCoverage(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, cov *wire.CoverageReport, v *wire.Verdict) wire.Bundle {
 	comments = append([]wire.Comment(nil), comments...)
 	sortComments(comments)
-	md := MarkdownWithCoverage(scope, refs, comments, contracts, cov)
+	md := MarkdownWithVerdictAndCoverage(scope, refs, comments, contracts, cov, v)
 	sum := sha256.Sum256([]byte(scope + "\x00" + refs.From + "\x00" + refs.To + "\x00" + md))
 	if comments == nil {
 		comments = []wire.Comment{}
@@ -77,26 +89,37 @@ func authorOf(c wire.Comment) string {
 }
 
 func Markdown(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract) string {
-	return MarkdownWithCoverage(scope, refs, comments, contracts, nil)
+	return MarkdownWithVerdictAndCoverage(scope, refs, comments, contracts, nil, nil)
 }
 
 // MarkdownWithCoverage renders the bundle and, when given, the requirement
 // coverage matrix.
 func MarkdownWithCoverage(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, cov *wire.CoverageReport) string {
-	body := commentsMarkdown(scope, refs, comments, contracts, cov != nil)
+	return MarkdownWithVerdictAndCoverage(scope, refs, comments, contracts, cov, nil)
+}
+
+// MarkdownWithVerdict renders the bundle and, when given, the agent verdict.
+func MarkdownWithVerdict(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, v *wire.Verdict) string {
+	return MarkdownWithVerdictAndCoverage(scope, refs, comments, contracts, nil, v)
+}
+
+// MarkdownWithVerdictAndCoverage is the single markdown sink.
+func MarkdownWithVerdictAndCoverage(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, cov *wire.CoverageReport, v *wire.Verdict) string {
+	body := commentsMarkdown(scope, refs, comments, contracts, cov != nil, v)
 	if cov != nil {
 		body = strings.TrimRight(body, "\n") + "\n\n" + coverage.Markdown(*cov)
 	}
 	return body
 }
 
-func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, keepOpen bool) string {
+func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, contracts []wire.APIContract, keepOpen bool, v *wire.Verdict) string {
 	comments = append([]wire.Comment(nil), comments...)
 	sortComments(comments)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Review bundle: %s\n\n", scope)
 	fmt.Fprintf(&b, "Refs: `%s` → `%s`\n\n", refs.From, refs.To)
 	writeAPIContract(&b, contracts)
+	writeVerdict(&b, v)
 	if len(comments) == 0 {
 		b.WriteString("No comments.\n")
 		if !keepOpen {
@@ -131,38 +154,29 @@ func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, con
 		return c
 	}
 
-	var userRoots, agentRoots []wire.Comment
+	var roots []wire.Comment
 	for _, c := range comments {
 		if c.ParentID != "" {
 			if _, ok := byID[c.ParentID]; ok {
 				continue
 			}
 		}
-		root := rootOf(c)
-		if authorOf(root) == wire.AuthorAgent {
-			agentRoots = append(agentRoots, root)
-		} else {
-			userRoots = append(userRoots, root)
-		}
+		roots = append(roots, rootOf(c))
 	}
 	// De-duplicate roots while preserving the sorted order.
-	dedupe := func(in []wire.Comment) []wire.Comment {
-		seen := map[string]bool{}
-		out := make([]wire.Comment, 0, len(in))
-		for _, c := range in {
-			key := c.ID
-			if key == "" {
-				key = c.Path + "\x00" + c.HunkFingerprint + "\x00" + fmt.Sprint(c.StartLine) + "\x00" + c.Body
-			}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, c)
+	seenRoots := map[string]bool{}
+	deduped := make([]wire.Comment, 0, len(roots))
+	for _, c := range roots {
+		key := c.ID
+		if key == "" {
+			key = c.Path + "\x00" + c.HunkFingerprint + "\x00" + fmt.Sprint(c.StartLine) + "\x00" + c.Body
 		}
-		return out
+		if seenRoots[key] {
+			continue
+		}
+		seenRoots[key] = true
+		deduped = append(deduped, c)
 	}
-	userRoots, agentRoots = dedupe(userRoots), dedupe(agentRoots)
 
 	var render func(c wire.Comment, depth int)
 	render = func(c wire.Comment, depth int) {
@@ -177,10 +191,12 @@ func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, con
 			default:
 				fmt.Fprintf(&b, "%s line %d-%d (scope: line, %s)\n\n", prefix, c.StartLine, c.EndLine, c.Side)
 			}
+			fmt.Fprintf(&b, "Author: **%s**\n\n", c.Author)
 		} else {
-			fmt.Fprintf(&b, "%s ↳ reply\n\n", prefix)
+			// A reply answers the comment above it: its author is the whole
+			// point of the line, so it is named once, in the heading.
+			fmt.Fprintf(&b, "%s ↳ %s reply\n\n", prefix, c.Author)
 		}
-		fmt.Fprintf(&b, "Author: **%s**\n\n", c.Author)
 		if c.State == wire.StateStale {
 			b.WriteString("*stale anchor — original location shown*\n\n")
 		}
@@ -207,14 +223,7 @@ func commentsMarkdown(scope string, refs wire.Refs, comments []wire.Comment, con
 			render(root, 0)
 		}
 	}
-	writeRoots(userRoots)
-	if len(agentRoots) > 0 {
-		if len(userRoots) > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString("## Agent notes\n\n")
-		writeRoots(agentRoots)
-	}
+	writeRoots(deduped)
 	return strings.TrimRight(b.String(), "\n") + "\n"
 }
 
@@ -243,6 +252,37 @@ func writeAPIContract(b *strings.Builder, contracts []wire.APIContract) {
 		if len(c.Breaking) > 0 {
 			b.WriteString("\n")
 		}
+	}
+}
+
+// writeVerdict appends the agent verdict section. It stays silent when no
+// verdict was recorded, so a user-led review bundle is byte-identical to
+// before the agent-led review type existed.
+func writeVerdict(b *strings.Builder, v *wire.Verdict) {
+	if v == nil {
+		return
+	}
+	author := v.Author
+	if author == "" {
+		author = wire.AuthorAgent
+	}
+	b.WriteString("## Agent verdict\n\n")
+	fmt.Fprintf(b, "Decision: **%s** (author: %s", v.Decision, author)
+	if v.Scope != "" {
+		fmt.Fprintf(b, ", scope: %s", v.Scope)
+	}
+	b.WriteString(")\n\n")
+	if v.Refs.From != "" || v.Refs.To != "" {
+		fmt.Fprintf(b, "Refs: `%s` -> `%s\n\n", v.Refs.From, v.Refs.To)
+	}
+	parts := make([]string, 0, 4)
+	for _, key := range []string{"critical", "high", "medium", "low"} {
+		parts = append(parts, fmt.Sprintf("%s %d", key, v.Severity[key]))
+	}
+	fmt.Fprintf(b, "Severity: %s\n\n", strings.Join(parts, " - "))
+	if v.Summary != "" {
+		b.WriteString(v.Summary)
+		b.WriteString("\n\n")
 	}
 }
 

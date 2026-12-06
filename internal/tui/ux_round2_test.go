@@ -252,6 +252,7 @@ func TestContextSensitiveCommentScopes(t *testing.T) {
 	m.State.Focus = PaneContent
 	m.State.LineCursor = 1
 	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "c"})
 	for _, r := range "line" {
 		m.Update(KeyMsg{Key: string(r)})
 	}
@@ -265,6 +266,7 @@ func TestContextSensitiveCommentScopes(t *testing.T) {
 		t.Fatal("J did not put the cursor on the hunk header")
 	}
 	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "c"})
 	for _, r := range "hunk" {
 		m.Update(KeyMsg{Key: string(r)})
 	}
@@ -273,7 +275,8 @@ func TestContextSensitiveCommentScopes(t *testing.T) {
 		t.Fatalf("hunk comment input=%+v", svc.added)
 	}
 
-	m.Update(KeyMsg{Key: "C"})
+	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "f"})
 	for _, r := range "file" {
 		m.Update(KeyMsg{Key: string(r)})
 	}

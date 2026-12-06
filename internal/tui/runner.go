@@ -25,6 +25,44 @@ const (
 	showCursor     = "\x1b[?25h"
 )
 
+// pickSize merges the sizes reported by every tty the cockpit can reach. The
+// smallest value wins, because a frame bigger than the tty that paints it wraps
+// every line: the screen then repeats rows, clips the top and looks corrupted.
+func pickSize(sizes [][2]int) (int, int) {
+	w, h := 0, 0
+	for _, s := range sizes {
+		if s[0] <= 0 || s[1] <= 0 {
+			continue
+		}
+		if w == 0 || s[0] < w {
+			w = s[0]
+		}
+		if h == 0 || s[1] < h {
+			h = s[1]
+		}
+	}
+	return w, h
+}
+
+// querySize asks every tty the cockpit can reach. stdout is the surface that
+// gets painted, stdin is where the keys come from, /dev/tty covers a redirected
+// stdio, and a wrapper can size each of them differently.
+func querySize() (int, int) {
+	var sizes [][2]int
+	for _, f := range []*os.File{os.Stdout, os.Stderr, os.Stdin} {
+		if w, h, err := term.GetSize(f.Fd()); err == nil {
+			sizes = append(sizes, [2]int{w, h})
+		}
+	}
+	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		if w, h, err := term.GetSize(tty.Fd()); err == nil {
+			sizes = append(sizes, [2]int{w, h})
+		}
+		_ = tty.Close()
+	}
+	return pickSize(sizes)
+}
+
 func printInputClosed() {
 	fmt.Fprintln(os.Stderr, "review: input closed; no handoff written (cancel)")
 }
@@ -59,14 +97,14 @@ func readInput(r *bufio.Reader, out chan<- inputEvent) {
 // Model. The handoff is written by finish, which is the last action before
 // returning. A defer restores the terminal, so panics and early returns leave
 // neither raw mode nor the alternate screen behind.
-func Run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error) error {
+func Run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error) error {
 	return run(svc, session, scope, handoffPath, delivery, finish, nil, false)
 }
 
 // RunWithEditor behaves like Run and additionally handles "E" by suspending the
 // renderer, restoring the terminal, running editor with stdio inherited, then
 // resuming the exact same state.
-func RunWithEditor(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error) error {
+func RunWithEditor(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error, editor func(path string, line int) error) error {
 	return run(svc, session, scope, handoffPath, delivery, finish, editor, false)
 }
 
@@ -76,13 +114,26 @@ type WatchService interface {
 	WorktreeFingerprint() (string, error)
 }
 
+// ScopeWatcher is the optional capability behind the live turn and session
+// scopes. ScopeToken must be cheap and must never create a snapshot: the
+// cockpit polls it, and a changed token means a new snapshot or turn boundary.
+type ScopeWatcher interface {
+	ScopeToken(sp review.Scope) string
+}
+
+// CommentWatcher is the optional capability behind live comments: an agent
+// note written from another process must appear without a keypress.
+type CommentWatcher interface {
+	CommentsToken() string
+}
+
 // RunWithEditorWatch behaves like RunWithEditor and, when watch is true,
 // reloads the workingtree scope after the worktree settles.
-func RunWithEditorWatch(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
+func RunWithEditorWatch(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
 	return run(svc, session, scope, handoffPath, delivery, finish, editor, watch, opts...)
 }
 
-func run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
+func run(svc Service, session string, scope review.Scope, handoffPath, delivery string, finish func(action string, sp review.Scope) error, editor func(path string, line int) error, watch bool, opts ...Option) error {
 	m, err := NewModelScope(svc, session, scope, handoffPath, delivery, opts...)
 	if err != nil {
 		return err
@@ -104,7 +155,7 @@ func run(svc Service, session string, scope review.Scope, handoffPath, delivery 
 
 	m.State.Color = colorEnabled()
 	setColorProfile(m.State.Color)
-	if w, h, err := term.GetSize(uintptr(fd)); err == nil {
+	if w, h := querySize(); w > 0 && h > 0 {
 		m.State.Width, m.State.Height = w, h
 	}
 
@@ -123,16 +174,28 @@ func run(svc Service, session string, scope review.Scope, handoffPath, delivery 
 
 	fmt.Fprint(os.Stdout, enterAltScreen+hideCursor+"\x1b[2J")
 	draw := func() {
-		if w, h, err := term.GetSize(uintptr(fd)); err == nil && w > 0 && h > 0 {
+		if w, h := querySize(); w > 0 && h > 0 && (w != m.State.Width || h != m.State.Height) {
 			m.State.Width, m.State.Height = w, h
+			// The frame has to fill the new screen exactly, so wipe the old one:
+			// rows painted at the previous width would survive as ghosts.
+			fmt.Fprint(os.Stdout, "\x1b[2J")
 		}
 		fmt.Fprint(os.Stdout, "\x1b[H"+m.View())
 	}
 
 	var watchCh <-chan time.Time
 	var watchTicker *time.Ticker
+	var scopeCh <-chan time.Time
+	var scopeTicker *time.Ticker
 	var lastFingerprint string
 	var settleAt time.Time
+	// Turn and session scopes follow the agent without --watch: their refs are
+	// immutable once written, so a poll only compares ref names.
+	if _, ok := svc.(ScopeWatcher); ok {
+		scopeTicker = time.NewTicker(500 * time.Millisecond)
+		defer scopeTicker.Stop()
+		scopeCh = scopeTicker.C
+	}
 	if watch {
 		ws, ok := svc.(WatchService)
 		if !ok {
@@ -219,6 +282,12 @@ func run(svc Service, session string, scope review.Scope, handoffPath, delivery 
 			}
 			// An incomplete CSI/SS3 sequence is consumed and ignored.
 			decoder.reset()
+		case <-scopeCh:
+			// The model owns the live decision: it knows which kind it fell
+			// back from and whether a snapshot really moved the scope.
+			if m.Follow() {
+				draw()
+			}
 		case <-watchCh:
 			if m.State.Editor || m.State.SearchEditing {
 				continue

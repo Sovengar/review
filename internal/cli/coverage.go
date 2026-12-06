@@ -14,6 +14,27 @@ import (
 // runCoverage prints the semantic coverage matrix of one task against the
 // current review scope. The tsk database is read through `tsk show` only.
 func runCoverage(args []string, stdout, stderr io.Writer) int {
+	// New grammar: coverage <mode> <arg> - task ID, spec PATH, issue REF or
+	// text PATH - mapped onto the flag form the parser below already knows.
+	if len(args) > 0 {
+		switch args[0] {
+		case "task", "spec", "issue", "text":
+			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+				writeError(stdout, "usage", "coverage "+args[0]+" needs its argument", "")
+				return 2
+			}
+			mapped := "--text-file"
+			switch args[0] {
+			case "task":
+				mapped = "--task"
+			case "spec":
+				mapped = "--spec"
+			case "issue":
+				mapped = "--issue"
+			}
+			args = append([]string{mapped, args[1]}, args[2:]...)
+		}
+	}
 	fs := newFlagSet("coverage", stderr)
 	session := addSessionFlag(fs, "default")
 	scope := fs.String("scope", "turn", "turn, session or workingtree (workspace alias)")

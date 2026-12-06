@@ -33,11 +33,11 @@ func TestModelKeysRenderedFrames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Finish = func(string) error { return nil }
+	m.Finish = func(string, review.Scope) error { return nil }
 	for _, k := range []string{"tab", "j", "k", "enter", "c", "x", "s"} {
 		frame := m.View()
-		if !strings.Contains(frame, "review") {
-			t.Fatalf("missing review in frame")
+		if !strings.Contains(frame, "replies") || !strings.Contains(frame, "Visuals") {
+			t.Fatalf("missing title bar segments in frame")
 		}
 		m.Update(KeyMsg{Key: k})
 	}
@@ -46,7 +46,7 @@ func TestModelKeysRenderedFrames(t *testing.T) {
 
 func TestRunLineModeEOF(t *testing.T) {
 	m, _ := NewModel(svcAdapter{}, "s", "turn", "", "send")
-	m.Finish = func(string) error { return nil }
+	m.Finish = func(string, review.Scope) error { return nil }
 	var sb strings.Builder
 	if err := runLineMode(m, strings.NewReader(""), &sb); err != nil {
 		t.Fatal(err)

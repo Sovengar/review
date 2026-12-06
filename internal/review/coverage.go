@@ -44,7 +44,7 @@ func (s *Service) CoverageSpecRefs(from, to, id, title, text string, profile []b
 }
 
 func (s *Service) coverageFrom(scope, taskID, title, description string, profile []byte, spec bool) (wire.CoverageReport, error) {
-	refs, err := s.Snapshots.ResolveScope(scope)
+	refs, err := s.Snapshots.ResolveScopeSpec(s.withTurnStart(ScopeOf(scope)))
 	if err != nil {
 		return wire.CoverageReport{}, err
 	}

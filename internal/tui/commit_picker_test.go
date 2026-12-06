@@ -46,7 +46,7 @@ func pickerFixture(t *testing.T) (*pickerFake, *Model) {
 
 func TestPickerOpensListsAndClosesWithoutChangingScope(t *testing.T) {
 	_, m := pickerFixture(t)
-	m.Update(KeyMsg{Key: "t"})
+	m.Update(KeyMsg{Key: "ctrl-c"})
 	if !m.State.PickerOpen {
 		t.Fatal("picker did not open")
 	}
@@ -70,7 +70,7 @@ func TestPickerOpensListsAndClosesWithoutChangingScope(t *testing.T) {
 
 func TestPickerEnterReviewsSingleCommitAndAnchorsComments(t *testing.T) {
 	svc, m := pickerFixture(t)
-	m.Update(KeyMsg{Key: "t"})
+	m.Update(KeyMsg{Key: "ctrl-c"})
 	m.Update(KeyMsg{Key: "j"})
 	want := svc.commits[1]
 	m.Update(KeyMsg{Key: "enter"})
@@ -90,6 +90,7 @@ func TestPickerEnterReviewsSingleCommitAndAnchorsComments(t *testing.T) {
 	m.State.FileCursor = 0
 	m.Update(KeyMsg{Key: "enter"})
 	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "c"})
 	m.Update(KeyMsg{Key: "x"})
 	m.Update(KeyMsg{Key: "enter"})
 	if len(svc.added) != 1 {
@@ -102,7 +103,7 @@ func TestPickerEnterReviewsSingleCommitAndAnchorsComments(t *testing.T) {
 
 func TestPickerSpaceMarkedRangeIsInclusiveOldestFirst(t *testing.T) {
 	svc, m := pickerFixture(t)
-	m.Update(KeyMsg{Key: "t"})
+	m.Update(KeyMsg{Key: "ctrl-c"})
 	// Mark the newest commit, then move to the oldest and review the range.
 	m.Update(KeyMsg{Key: " "})
 	if m.State.PickerStart != 0 {
@@ -124,8 +125,8 @@ func TestPickerSpaceMarkedRangeIsInclusiveOldestFirst(t *testing.T) {
 func TestPickerConsumesGlobalKeys(t *testing.T) {
 	_, m := pickerFixture(t)
 	var finished []string
-	m.Finish = func(action string) error { finished = append(finished, action); return nil }
-	m.Update(KeyMsg{Key: "t"})
+	m.Finish = func(action string, _ review.Scope) error { finished = append(finished, action); return nil }
+	m.Update(KeyMsg{Key: "ctrl-c"})
 	m.Update(KeyMsg{Key: "s"})
 	m.Update(KeyMsg{Key: "q"})
 	if len(finished) != 0 {
@@ -138,7 +139,7 @@ func TestPickerConsumesGlobalKeys(t *testing.T) {
 
 func TestTabFromCommitScopeReturnsToTurn(t *testing.T) {
 	svc, m := pickerFixture(t)
-	m.Update(KeyMsg{Key: "t"})
+	m.Update(KeyMsg{Key: "ctrl-c"})
 	m.Update(KeyMsg{Key: "enter"})
 	if m.State.Scope != review.ScopeCommit {
 		t.Fatalf("scope=%q", m.State.Scope)

@@ -73,7 +73,7 @@ func TestCommentsPaneHiddenByDefault(t *testing.T) {
 	if !m.State.HiddenQueue {
 		t.Fatal("comments pane should start hidden")
 	}
-	m.Update(KeyMsg{Key: "Q"})
+	m.Update(KeyMsg{Key: "C"})
 	m.State.Width, m.State.Height = 120, 30
 	if !strings.Contains(Render(m.State), "Comments") {
 		t.Fatalf("comments pane did not open:\n%s", Render(m.State))
@@ -93,12 +93,32 @@ func TestCommentsPaneTitleIsInBorderAndSaysComments(t *testing.T) {
 	}
 }
 
+func TestEditorKeyIsVisibleFromEveryPane(t *testing.T) {
+	_, m := fixture(t)
+	m.State.Width, m.State.Height = 200, 40
+	for _, focus := range []Pane{PaneFiles, PaneQueue, PaneContent} {
+		m.State.Focus = focus
+		if text := keybindText(m.State); !strings.Contains(text, "E edit") {
+			t.Fatalf("focus %v: keybind bar missing \"E edit\": %q", focus, text)
+		}
+	}
+}
+
+func TestEveryBoundKeyIsNamedInTheBarOrTheHelp(t *testing.T) {
+	_, m := fixture(t)
+	m.State.Focus = PaneContent
+	m.State.Width, m.State.Height = 200, 40
+	if text := keybindText(m.State); !strings.Contains(text, "pgup/pgdn 10 lines") {
+		t.Fatalf("keybind bar missing \"pgup/pgdn 10 lines\": %q", text)
+	}
+}
+
 func TestKeybindsNameExplorerContentAndCommentsSeparately(t *testing.T) {
 	_, m := fixture(t)
 	m.State.Focus = PaneContent
 	m.State.Width, m.State.Height = 200, 40
 	text := stripANSIForLog(Render(m.State))
-	for _, want := range []string{"e explorer", "E edit", "Q comments"} {
+	for _, want := range []string{"e explorer", "E edit", "C comments"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("keybinds missing %q:\n%s", want, text)
 		}

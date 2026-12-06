@@ -86,6 +86,9 @@ func Render(s State) string {
 	if s.ShowCoverage {
 		overlayCoverage(s, body, cols, bodyH, t)
 	}
+	if s.Expanded != nil {
+		overlayCommentDetail(s, body, cols, bodyH, t)
+	}
 
 	lines := make([]string, 0, rows)
 	lines = append(lines, renderTitleBar(s, cols, t))
@@ -224,6 +227,123 @@ func overlayPicker(s State, body []string, cols, bodyH int, t theme) {
 	}
 }
 
+// placeBox copies a rendered box onto the body rows, centred, without touching
+// the panes underneath its edges.
+func placeBox(box []string, body []string, cols, bodyH int) {
+	if len(box) == 0 {
+		return
+	}
+	w := ansi.StringWidth(box[0])
+	x := maxInt(0, (cols-w)/2)
+	y := maxInt(0, (bodyH-len(box))/2)
+	for i, line := range box {
+		row := y + i
+		if row < 0 || row >= len(body) {
+			continue
+		}
+		left := ansi.Truncate(body[row], x, "")
+		right := ansi.TruncateLeft(body[row], x+ansi.StringWidth(line), "")
+		body[row] = fit(left+line+right, cols)
+	}
+}
+
+// overlayCommentDetail shows one comment with its whole conversation: the
+// comment itself and every reply under it, the agent's included. Long bodies
+// are cut at the box bottom; the overlay never shrinks a pane.
+func overlayCommentDetail(s State, body []string, cols, bodyH int, t theme) {
+	group := s.ExpandedGroup
+	if len(group) == 0 {
+		group = []wire.Comment{*s.Expanded}
+	}
+	w := cols - 8
+	if w > 90 {
+		w = 90
+	}
+	if w < 20 {
+		w = 20
+	}
+	if w > cols-2 {
+		w = cols - 2
+	}
+	h := bodyH - 2
+	if h > 20 {
+		h = 20
+	}
+	if h < 4 {
+		h = 4
+	}
+	if h > bodyH {
+		h = bodyH
+	}
+	// One row per root comment: folded rows keep the anchor and a preview,
+	// unfolded rows carry the body and its replies.
+	lines := make([]string, 0, len(group)*4)
+	for i, c := range group {
+		marker := " "
+		if i == s.ExpandedCursor {
+			marker = "▸"
+		}
+		head := fmt.Sprintf("%s [%s] %s · %s", marker, c.State, commentScope(c), commentLocation(c))
+		if isReply(c) {
+			head += " · reply"
+		}
+		if !s.ExpandedOpen[c.ID] {
+			head += " · " + firstBodyLine(c.Body)
+			lines = append(lines, fit(head, w-4))
+			continue
+		}
+		lines = append(lines, t.bold(cHunk).Render(fit(head, w-4)), "")
+		for _, line := range wrapEditorText(c.Body, w-4) {
+			lines = append(lines, line)
+		}
+		for _, reply := range repliesUnder(s.Comments, c.ID) {
+			head := fit(fmt.Sprintf(" ↳ %s reply", commentAuthor(reply)), w-4)
+			if isAgentComment(reply) {
+				head = t.fg(cAgent).Render(head)
+			} else {
+				head = t.fg(cBorder).Render(head)
+			}
+			lines = append(lines, "", head)
+			for _, line := range wrapEditorText(reply.Body, w-4) {
+				lines = append(lines, line)
+			}
+		}
+		if i < len(group)-1 {
+			lines = append(lines, "")
+		}
+	}
+	title := "Comment"
+	if len(group) > 1 {
+		title = fmt.Sprintf("Comments · %d", len(group))
+	}
+	box := paneBoxTitle(lines, w, h, true, title, t)
+	placeBox(box, body, cols, bodyH)
+}
+
+// commentLocation names where a comment is anchored, without the line for a
+// whole-file comment.
+func commentLocation(c wire.Comment) string {
+	if commentScope(c) == wire.ScopeFile {
+		return c.Path
+	}
+	return fmt.Sprintf("%s:%d", c.Path, c.StartLine)
+}
+
+// firstBodyLine is the folded-row preview: the first line of the body only.
+func firstBodyLine(body string) string {
+	if i := strings.IndexByte(body, '\n'); i >= 0 {
+		body = body[:i]
+	}
+	body = strings.ReplaceAll(body, "\t", " ")
+	if len([]rune(body)) > 40 {
+		body = string([]rune(body)[:39]) + "…"
+	}
+	if body == "" {
+		return "(empty)"
+	}
+	return body
+}
+
 func pickerShort(short string) string {
 	if short == "" {
 		return "???????"
@@ -323,31 +443,71 @@ func normaliseFrame(lines []string, cols, rows int) string {
 	return strings.Join(out, "\n")
 }
 
+// renderTitleBar builds one segmented bar: a coloured scope chip, the scope
+// totals, the layout, the replies toggle and then whatever status the cockpit has
+// to report. The session id is not status: it sits alone at the right edge.
+// Segments are styled before the join, so no inner reset can cancel the style
+// of what follows.
 func renderTitleBar(s State, cols int, t theme) string {
-	scope := scopeTitle(s)
-	// Status lives here, never in the keybinds bar: the bar is keys only.
-	title := " review  [" + scope + "]"
-	if s.Session != "" && s.Session != "default" {
-		id := s.Session
-		if len([]rune(id)) > 8 {
-			id = string([]rune(id)[:8])
-		}
-		title += "  " + id
+	sep := t.fg(cBorder).Render("  ·  ")
+	parts := []string{scopeChip(s, t)}
+	if add, del := scopeTotals(s.View.Files); add+del > 0 {
+		parts = append(parts, t.bold(cAdd).Render(fmt.Sprintf("+%d", add))+" "+t.bold(cDel).Render(fmt.Sprintf("-%d", del)))
 	}
-	title += "  · layout: " + layoutSegment(s) + " · a notes: " + notesSegment(s)
+	parts = append(parts, layoutSegment(s, t))
+	parts = append(parts, repliesSegment(s, t))
 	if s.SearchEditing {
-		title += "  · /" + s.SearchInput + "▏"
+		parts = append(parts, t.fg(cQueue).Render("/"+s.SearchInput+"▏"))
 	} else if s.SearchActive {
-		title += "  · /" + s.SearchQuery
+		parts = append(parts, t.fg(cQueue).Render("/"+s.SearchQuery))
 	}
 	if s.Message != "" {
-		title += "  · ! " + s.Message
+		parts = append(parts, t.bold(cQueue).Render("! "+s.Message))
 	}
-	if s.InfoLine && (s.View.Refs.From != "" || s.View.Refs.To != "") {
-		title += "  · " + shortRef(s.View.Refs.From) + " → " + shortRef(s.View.Refs.To)
+	return titleBarLine(strings.Join(parts, sep), sessionBadge(s, t), cols)
+}
+
+// titleBarLine lays the left segments out and pins the session badge to the
+// right edge. A bar too narrow for both keeps the left segments and drops the
+// badge: the session id is the least useful thing on the line.
+func titleBarLine(left, right string, cols int) string {
+	left = " " + left
+	rightWidth := ansi.StringWidth(right)
+	if right == "" || cols-rightWidth-1 < 20 {
+		return fit(left, cols)
 	}
-	title += " "
-	return t.bold(cText).Render(fit(title, cols))
+	line := fit(left, cols-rightWidth-1) + " " + right
+	if pad := cols - ansi.StringWidth(line); pad > 0 {
+		line += strings.Repeat(" ", pad)
+	}
+	return line
+}
+
+// sessionBadge is the short session id pinned to the right edge.
+func sessionBadge(s State, t theme) string {
+	if s.Session == "" || s.Session == "default" {
+		return ""
+	}
+	id := s.Session
+	if len([]rune(id)) > 8 {
+		id = string([]rune(id)[:8])
+	}
+	return t.fg(cDim).Render(id)
+}
+
+// scopeChip colours the scope itself: pink for a turn, blue for a session,
+// amber for the working tree and violet for commit ranges.
+func scopeChip(s State, t theme) string {
+	color := cAgent
+	switch s.Scope {
+	case "", "turn":
+		color = cActive
+	case "session":
+		color = cHunk
+	case "workingtree", "workspace":
+		color = cQueue
+	}
+	return t.bold(color).Render("[" + scopeTitle(s) + "]")
 }
 
 // scopeTitle renders the scope chip, including the short commit id or the
@@ -412,33 +572,52 @@ func shortRef(ref string) string {
 	return r
 }
 
-func layoutSegment(s State) string {
-	if s.Layout == LayoutAuto {
-		return "auto (" + layoutLabel(effectiveLayout(s)) + ")"
-	}
-	return layoutLabel(s.Layout)
+// layoutSegment is the layout chip in the title bar. The name and its colour
+// carry the state together, so the bar reads as one word instead of a label
+// plus a value.
+func layoutSegment(s State, t theme) string {
+	return t.bold(layoutColor(s.Layout)).Render(layoutTitle(s.Layout))
 }
 
-// layoutLabel is the footer name of one layout value. none reads as a file
-// view because that is what it shows.
-func layoutLabel(layout string) string {
+// layoutTitle is the human name of one layout value. none reads as a file view
+// because that is what it shows.
+func layoutTitle(layout string) string {
 	switch layout {
 	case LayoutNone, "file":
-		return "none (file)"
+		return "File view"
 	case LayoutSplit:
-		return LayoutSplit
+		return "Split view"
 	case LayoutAuto:
-		return LayoutAuto
+		return "Auto view"
 	default: // "", stacked and the legacy unified value
-		return LayoutStacked
+		return "Stacked view"
 	}
 }
 
-func notesSegment(s State) string {
-	if s.AgentNotes {
-		return "shown"
+// layoutColor maps a layout onto the palette so each view is recognisable at a
+// glance: stacked reuses the hunk colour, split the file colour.
+func layoutColor(layout string) string {
+	switch layout {
+	case LayoutNone, "file":
+		return cAdd
+	case LayoutSplit:
+		return cFile
+	case LayoutAuto:
+		return cAgent
+	default:
+		return cHunk
 	}
-	return "hidden"
+}
+
+// repliesSegment is the agent-reply toggle: an open eye when agent-authored
+// comments are shown in the diff, a struck-through eye when they are hidden.
+// The icon carries the state so the bar does not need the word "hidden".
+func repliesSegment(s State, t theme) string {
+	icon, color := "\uf06e", cAdd
+	if !s.AgentReplies {
+		icon, color = "\uf070", cDim
+	}
+	return t.fg(cDim).Render("replies ") + t.fg(color).Render(icon)
 }
 
 type keybind struct {
@@ -456,6 +635,15 @@ func keybindContextEntries(s State) []keybind {
 
 func keybindContextEntriesNoTests(s State) []keybind {
 	switch {
+	case s.Expanded != nil:
+		return []keybind{{"j/k", "move"}, {"space", "fold"}, {"enter", "fold"}, {"esc", "close"}}
+	case s.SubmenuOpen:
+		entries := submenuEntriesOf(s.SubmenuKind)
+		out := make([]keybind, 0, len(entries))
+		for _, e := range entries {
+			out = append(out, keybind{e.key, e.desc})
+		}
+		return out
 	case s.PickerOpen:
 		return []keybind{
 			{"j/k", "move"}, {"space", "mark range"}, {"enter", "review"},
@@ -467,23 +655,24 @@ func keybindContextEntriesNoTests(s State) []keybind {
 		return []keybind{{"type", "pattern"}, {"enter", "search"}, {"esc", "cancel"}}
 	case s.Focus == PaneFiles:
 		return []keybind{
-			{"j/k", "move"}, {"enter", "open"}, {"{/}", "file"}, {"e", "explorer"},
-			{"Q", "comments"}, {"i", "info"}, {"/ n/N", "search"},
-			{"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
+			{"j/k", "move"}, {"enter", "open"}, {"esc", "back"}, {"{/}", "file"},
+			{"c", "comment file"}, {"e", "explorer"},
+			{"E", "edit"}, {"C", "comments"}, {"/ n/N", "search"},
+			{"v", "Visuals"}, {"tab", "scope"},
 		}
 	case s.Focus == PaneQueue:
 		return []keybind{
-			{"j/k", "move"}, {"enter", "jump"}, {"x", "delete"}, {"Q", "comments"},
-			{"e", "explorer"}, {"i", "info"}, {"/ n/N", "search"},
-			{"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
+			{"j/k", "move"}, {"enter", "jump"}, {"space", "thread"}, {"esc", "close"}, {"x", "delete"},
+			{"c", "comment"}, {"C", "comments"},
+			{"e", "explorer"}, {"E", "edit"}, {"/ n/N", "search"},
+			{"v", "Visuals"}, {"tab", "scope"},
 		}
 	default:
 		return []keybind{
-			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"c", "comment line/hunk"}, {"C", "comment file"},
-			{"[/]", "note"}, {"E", "edit"}, {"x", "del"},
-			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"},
-			{"Q", "comments"}, {"i", "info"},
-			{"/ n/N", "find"}, {"v", "layout"}, {"tab", "scope"}, {"a", "notes"},
+			{"j/k", "line"}, {"J/K ctrl-↑ ctrl-↓", "hunk"}, {"pgup/pgdn", "10 lines"}, {"c", "comment"}, {"C", "comments"},
+			{"[/]", "comment"}, {"E", "edit"}, {"x", "del"},
+			{"{/}", "file"}, {"g/G", "ends"}, {"e", "explorer"}, {"esc", "back"},
+			{"/ n/N", "find"}, {"v", "Visuals"}, {"tab", "scope"},
 		}
 	}
 }
@@ -492,10 +681,10 @@ func keybindContextEntriesNoTests(s State) []keybind {
 // is in its normal key-driven mode. The editor and search input consume every
 // printable key, so sending and quitting are not actions there.
 func keybindGlobalEntries(s State) []keybind {
-	if s.Editor || s.SearchEditing || s.PickerOpen {
+	if s.Editor || s.SearchEditing || s.PickerOpen || s.SubmenuOpen || s.Expanded != nil {
 		return nil
 	}
-	return []keybind{{"t", "Commit hashes"}, {"s", "send"}, {"q", "quit"}}
+	return []keybind{{"ctrl-c", "Commit hashes"}, {"s", "send"}, {"q", "quit"}}
 }
 
 func keybindEntries(s State) []keybind {
@@ -574,6 +763,13 @@ func renderKeybindRow(entries []keybind, t theme) string {
 
 func keybindTitle(s State) string {
 	switch {
+	case s.Expanded != nil:
+		return "Keys · Comments"
+	case s.SubmenuOpen:
+		if s.SubmenuKind == SubmenuView {
+			return "Keys · Visuals"
+		}
+		return "Keys · Comment menu"
 	case s.PickerOpen:
 		return "Keys · Commit hashes"
 	case s.Editor:
@@ -640,15 +836,23 @@ func paneTopBorder(w int, title string, focused bool, t theme) string {
 	if fill < 0 {
 		fill = 0
 	}
-	top := "╭─" + text + strings.Repeat("─", fill) + "╮"
-	if t.enabled {
-		color := cBorder
-		if focused {
-			color = cActive
-		}
-		return t.fg(color).Render(top)
+	tail := strings.Repeat("─", fill) + "╮"
+	if !t.enabled {
+		return "╭─" + text + tail
 	}
-	return top
+	color := cBorder
+	if focused {
+		color = cActive
+	}
+	border := t.fg(color)
+	// The title may carry its own colour (the file header does). Style the
+	// border segments separately: one Render around the whole line would let
+	// the title's final reset leave the remaining rule in the default colour,
+	// which reads as a white stretch on a dark theme.
+	if strings.ContainsRune(text, 0x1b) {
+		return border.Render("╭─") + text + border.Render(tail)
+	}
+	return border.Render("╭─" + text + tail)
 }
 
 func paneBoxTitle(content []string, w, h int, focused bool, title string, t theme) []string {
@@ -800,14 +1004,15 @@ func renderFilesPane(s State, w, h int, t theme) []string {
 		}
 		stats := ""
 		if st.status != "" {
-			stats = fmt.Sprintf(" +%d -%d", st.add, st.del)
+			stats = " " + t.fg(cAdd).Render(fmt.Sprintf("+%d", st.add)) +
+				" " + t.fg(cDel).Render(fmt.Sprintf("-%d", st.del))
 		}
 		badge := ""
 		if contract, ok := contractFor(s.View, r.path); ok {
 			badge = apiBadge(contract, t)
 		}
 		line := cursor + indent + t.fg(color).Render(glyph) + " " + t.fg(cText).Render(r.label) +
-			badge + t.fg(cAdd).Render(stats) + t.fg(cDim).Render(marker)
+			badge + stats + t.fg(cDim).Render(marker)
 		content = append(content, line)
 	}
 	return paneBoxTitle(content, w, h, s.Focus == PaneFiles, "Explorer", t)
@@ -833,7 +1038,7 @@ func renderContentPane(s State, w, h int, t theme) []string {
 	if innerH < 1 {
 		innerH = 1
 	}
-	visible := orderedComments(s)
+	visible := visibleComments(s)
 	commentCount := 0
 	for _, c := range visible {
 		if c.Path == s.File.Path {
@@ -915,7 +1120,17 @@ func renderContentPane(s State, w, h int, t theme) []string {
 		if footerLeft != "" {
 			footerLeft += "  "
 		}
-		footerLeft += commentBadge(fc[0], t)
+		// Every file comment is reachable with x, so the footer shows which
+		// one is current instead of silently dropping the rest.
+		idx := clamp(s.FileCommentCursor, 0, len(fc)-1)
+		if s.Expanded != nil {
+			// While the overlay is open its cursor owns the position.
+			idx = clamp(s.ExpandedCursor, 0, len(fc)-1)
+		}
+		footerLeft += commentBadge(fc[idx], t)
+		if len(fc) > 1 {
+			footerLeft += t.fg(cDim).Render(fmt.Sprintf(" %d/%d", idx+1, len(fc)))
+		}
 	}
 	content := make([]string, 0, bodyH)
 	for i := scroll; i < len(lines) && len(content) < bodyH; i++ {
@@ -966,6 +1181,16 @@ func fileLines(s State, t theme) []contentLine {
 	return out
 }
 
+// scopeTotals sums the whole scope, so the title bar answers "how big is this
+// review" for whichever scope is open: turn, session or workingtree.
+func scopeTotals(files []wire.FileDiff) (add, del int) {
+	for _, f := range files {
+		add += f.Additions
+		del += f.Deletions
+	}
+	return add, del
+}
+
 func fileHeaderText(s State, d wire.FileDiff, t theme) string {
 	glyph, color := statusGlyph(d.Status)
 	name := d.Path
@@ -973,7 +1198,8 @@ func fileHeaderText(s State, d wire.FileDiff, t theme) string {
 		name = "a/" + name + " -> b/" + name
 	}
 	out := t.bold(cFile).Render(name) + " " + t.fg(color).Render(glyph) +
-		t.fg(cAdd).Render(fmt.Sprintf(" +%d -%d", d.Additions, d.Deletions))
+		" " + t.fg(cAdd).Render(fmt.Sprintf("+%d", d.Additions)) +
+		" " + t.fg(cDel).Render(fmt.Sprintf("-%d", d.Deletions))
 	return out
 }
 
@@ -1015,7 +1241,7 @@ func fileLineText(lines []wire.FileLine, number int) string {
 	return lines[number-1].Text
 }
 
-func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.DiffLine, fileIdx, hi int, matches []searchMatch, oldLine, newLine int) contentLine {
+func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.DiffLine, fileIdx, hi int, matches []searchMatch, emph []span, oldLine, newLine int) contentLine {
 	oldNum, newNum := "", ""
 	cur := false
 	sign := " "
@@ -1026,14 +1252,14 @@ func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.D
 			newNum = fmt.Sprintf("%d", newLine)
 		}
 		sign = "+"
-		color, bg = cAdd, "22"
+		color = cAdd
 		cur = newLine > 0 && newLine == s.LineCursor+1
 	case "del":
 		if oldLine > 0 {
 			oldNum = fmt.Sprintf("%d", oldLine)
 		}
 		sign = "-"
-		color, bg = cDel, "52"
+		color = cDel
 		cur = oldLine > 0 && oldLine == s.LineCursor+1
 	default:
 		if oldLine > 0 {
@@ -1059,6 +1285,16 @@ func diffLineRow(s State, d wire.FileDiff, t theme, lexer chroma.Lexer, l wire.D
 		if highlighted, ok := searchHighlightLine(t, l.Text, s, matches, fileIdx, hi, ln, side); ok {
 			text = highlighted
 		}
+	}
+	if t.enabled && len(emph) > 0 {
+		emphBg := ""
+		switch l.Kind {
+		case "add":
+			emphBg = cAddEmph
+		case "del":
+			emphBg = cDelEmph
+		}
+		text = overlayEmphBg(text, emph, emphBg, bg)
 	}
 	inline := ""
 	ln, side := l.NewLine, wire.SideNew
@@ -1106,7 +1342,7 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			}
 			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
 				Kind: "context", OldLine: oldLine, NewLine: newLine, Text: text,
-			}, fileIdx, hi, searchMatches, oldLine, newLine))
+			}, fileIdx, hi, searchMatches, nil, oldLine, newLine))
 			if oldPos > 0 {
 				oldPos++
 			}
@@ -1136,14 +1372,15 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})
 		}
 		oldLine, newLine := h.OldStart, h.NewStart
-		for _, l := range h.Lines {
+		emph := hunkEmphasis(h.Lines)
+		for li, l := range h.Lines {
 			if l.OldLine > 0 {
 				oldLine = l.OldLine
 			}
 			if l.NewLine > 0 {
 				newLine = l.NewLine
 			}
-			out = append(out, diffLineRow(s, d, t, lexer, l, fileIdx, hi, searchMatches, oldLine, newLine))
+			out = append(out, diffLineRow(s, d, t, lexer, l, fileIdx, hi, searchMatches, emph[li].spans, oldLine, newLine))
 			switch l.Kind {
 			case "add":
 				newLine++
@@ -1161,7 +1398,7 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 		for oldPos > 0 && oldPos <= totalLines {
 			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
 				Kind: "context", OldLine: oldPos, Text: fileLineText(s.File.Lines, oldPos),
-			}, fileIdx, len(d.Hunks)-1, searchMatches, oldPos, 0))
+			}, fileIdx, len(d.Hunks)-1, searchMatches, nil, oldPos, 0))
 			oldPos++
 		}
 	} else {
@@ -1172,7 +1409,7 @@ func diffLines(s State, d wire.FileDiff, t theme) []contentLine {
 			}
 			out = append(out, diffLineRow(s, d, t, lexer, wire.DiffLine{
 				Kind: "context", OldLine: oldLine, NewLine: newPos, Text: fileLineText(s.File.Lines, newPos),
-			}, fileIdx, len(d.Hunks)-1, searchMatches, oldLine, newPos))
+			}, fileIdx, len(d.Hunks)-1, searchMatches, nil, oldLine, newPos))
 			if oldPos > 0 {
 				oldPos++
 			}
@@ -1256,7 +1493,7 @@ func renderDiffLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 }
 
 // splitSideLine is splitSide without needing the whole diff path.
-func splitSideLine(s State, t theme, lexer chroma.Lexer, path string, l wire.DiffLine, number int, sign, color, side string, width int, matches []searchMatch, fileIdx, hi int, withInline bool) (string, bool) {
+func splitSideLine(s State, t theme, lexer chroma.Lexer, path string, l wire.DiffLine, number int, sign, color, side string, width int, matches []searchMatch, emph []span, fileIdx, hi int, withInline bool) (string, bool) {
 	if width <= 0 || number <= 0 {
 		return strings.Repeat(" ", maxInt(0, width)), false
 	}
@@ -1270,6 +1507,16 @@ func splitSideLine(s State, t theme, lexer chroma.Lexer, path string, l wire.Dif
 		if highlighted, ok := searchHighlightLine(t, l.Text, s, matches, fileIdx, hi, number, side); ok {
 			text = highlighted
 		}
+	}
+	if t.enabled && len(emph) > 0 {
+		emphBg := ""
+		switch sign {
+		case "+":
+			emphBg = cAddEmph
+		case "-":
+			emphBg = cDelEmph
+		}
+		text = overlayEmphBg(text, emph, emphBg, "")
 	}
 	inline := ""
 	if withInline && (!s.Editor || s.LineCursor+1 != number) {
@@ -1309,10 +1556,10 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 		left, lc := strings.Repeat(" ", leftW), false
 		right, rc := strings.Repeat(" ", rightW), false
 		if oldLine > 0 {
-			left, lc = splitSideLine(s, t, lexer, d.Path, l, oldLine, " ", cText, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
+			left, lc = splitSideLine(s, t, lexer, d.Path, l, oldLine, " ", cText, wire.SideOld, leftW, searchMatches, nil, fileIdx, hi, true)
 		}
 		if newLine > 0 {
-			right, rc = splitSideLine(s, t, lexer, d.Path, l, newLine, " ", cText, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+			right, rc = splitSideLine(s, t, lexer, d.Path, l, newLine, " ", cText, wire.SideNew, rightW, searchMatches, nil, fileIdx, hi, true)
 		}
 		out = append(out, contentLine{text: left + sep + right, current: lc || rc})
 	}
@@ -1356,34 +1603,37 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 			out = append(out, contentLine{text: "    " + commentBadge(hc[0], t), bg: "234"})
 		}
 
-		var dels, adds []wire.DiffLine
+		emph := hunkEmphasis(h.Lines)
+		var dels, adds []int
 		flush := func() {
 			n := maxInt(len(dels), len(adds))
 			for i := 0; i < n; i++ {
 				left, lc := strings.Repeat(" ", leftW), false
 				right, rc := strings.Repeat(" ", rightW), false
 				if i < len(dels) {
-					l := dels[i]
-					left, lc = splitSideLine(s, t, lexer, d.Path, l, l.OldLine, "-", cDel, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
+					li := dels[i]
+					l := h.Lines[li]
+					left, lc = splitSideLine(s, t, lexer, d.Path, l, l.OldLine, "-", cDel, wire.SideOld, leftW, searchMatches, emph[li].spans, fileIdx, hi, true)
 				}
 				if i < len(adds) {
-					l := adds[i]
-					right, rc = splitSideLine(s, t, lexer, d.Path, l, l.NewLine, "+", cAdd, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+					li := adds[i]
+					l := h.Lines[li]
+					right, rc = splitSideLine(s, t, lexer, d.Path, l, l.NewLine, "+", cAdd, wire.SideNew, rightW, searchMatches, emph[li].spans, fileIdx, hi, true)
 				}
 				out = append(out, contentLine{text: left + sep + right, current: lc || rc})
 			}
 			dels, adds = nil, nil
 		}
-		for _, l := range h.Lines {
+		for li, l := range h.Lines {
 			switch l.Kind {
 			case "del":
-				dels = append(dels, l)
+				dels = append(dels, li)
 			case "add":
-				adds = append(adds, l)
+				adds = append(adds, li)
 			default:
 				flush()
-				left, _ := splitSideLine(s, t, lexer, d.Path, l, l.OldLine, " ", cText, wire.SideOld, leftW, searchMatches, fileIdx, hi, true)
-				right, rc := splitSideLine(s, t, lexer, d.Path, l, l.NewLine, " ", cText, wire.SideNew, rightW, searchMatches, fileIdx, hi, true)
+				left, _ := splitSideLine(s, t, lexer, d.Path, l, l.OldLine, " ", cText, wire.SideOld, leftW, searchMatches, nil, fileIdx, hi, true)
+				right, rc := splitSideLine(s, t, lexer, d.Path, l, l.NewLine, " ", cText, wire.SideNew, rightW, searchMatches, nil, fileIdx, hi, true)
 				out = append(out, contentLine{text: left + sep + right, current: rc})
 			}
 		}
@@ -1417,18 +1667,104 @@ func splitLines(s State, d wire.FileDiff, t theme, w int) []contentLine {
 }
 
 func queueTitle(s State) string {
-	user, agent := 0, 0
+	total, agent := 0, 0
 	for _, c := range s.Comments {
+		total++
 		if isAgentComment(c) {
 			agent++
-		} else {
-			user++
 		}
 	}
 	if agent > 0 {
-		return fmt.Sprintf("Comments %d · agent %d", user, agent)
+		return fmt.Sprintf("Comments %d · agent %d", total, agent)
 	}
-	return fmt.Sprintf("Comments %d", user)
+	return fmt.Sprintf("Comments %d", total)
+}
+
+// queueRow is one rendered line of the comments overlay. root is the thread
+// index the row belongs to, so scrolling follows the cursor thread even when
+// its replies are expanded below it.
+type queueRow struct {
+	text string
+	root int
+}
+
+// commentAuthor names who wrote the comment or reply.
+func commentAuthor(c wire.Comment) string {
+	if c.Author == "" {
+		return wire.AuthorUser
+	}
+	return c.Author
+}
+
+// firstLine keeps one comment body on one row.
+func firstLine(body string) string {
+	if i := strings.IndexByte(body, '\n'); i >= 0 {
+		return body[:i]
+	}
+	return body
+}
+
+func commentStateColor(c wire.Comment) string {
+	switch c.State {
+	case wire.StateStale:
+		return cStale
+	case wire.StateSent, wire.StateResolved:
+		return cSent
+	}
+	if isAgentComment(c) {
+		return cAgent
+	}
+	return cPending
+}
+
+// queueLine renders one comment row, root or reply, with its author marker.
+func queueLine(c wire.Comment, cursor, reply bool, t theme) string {
+	marker := "  "
+	if cursor {
+		marker = t.fg(cMarker).Render("▸ ")
+	}
+	indent, arrow := "", ""
+	if reply {
+		indent, arrow = "  ", "↳ "
+	}
+	loc := fmt.Sprintf("%s:%d", c.Path, c.StartLine)
+	if commentScope(c) == wire.ScopeFile {
+		loc = c.Path
+	}
+	line := marker + indent + arrow + t.fg(commentStateColor(c)).Render("["+c.State+"]") +
+		t.fg(cDim).Render(" ["+commentScope(c)+"] ") + t.fg(cText).Render(loc) +
+		t.fg(cAgent).Render(" ◆ "+commentAuthor(c))
+	if c.Body != "" {
+		line += t.fg(cDim).Render(" " + firstLine(c.Body))
+	}
+	return line
+}
+
+// queueRows builds the overlay rows: one root row per thread, plus either its
+// expanded replies or a collapsed reply count. Replies are read here or in the
+// comment overlay, never as navigation stops of their own.
+func queueRows(s State, t theme) []queueRow {
+	roots := threadRoots(s)
+	rows := make([]queueRow, 0, len(roots))
+	for i, root := range roots {
+		rows = append(rows, queueRow{text: queueLine(root, i == s.QueueCursor, false, t), root: i})
+		replies := repliesUnder(s.Comments, root.ID)
+		if len(replies) == 0 {
+			continue
+		}
+		if s.OpenThread == root.ID {
+			for _, r := range replies {
+				rows = append(rows, queueRow{text: queueLine(r, false, true, t), root: i})
+			}
+			continue
+		}
+		count := fmt.Sprintf("↳ %d replies · space", len(replies))
+		if len(replies) == 1 {
+			count = "↳ 1 reply · space"
+		}
+		rows = append(rows, queueRow{text: "    " + t.fg(cDim).Render(count), root: i})
+	}
+	return rows
 }
 
 func renderQueuePane(s State, w, h int, t theme) []string {
@@ -1436,62 +1772,29 @@ func renderQueuePane(s State, w, h int, t theme) []string {
 	if innerH < 1 {
 		innerH = 1
 	}
-	entries := queueComments(s)
+	rows := queueRows(s, t)
 	content := make([]string, 0, innerH)
-	visible := innerH
-	scroll := 0
-	if visible > 0 {
-		scroll = s.QueueCursor - visible/2
+	if len(rows) == 0 {
+		content = append(content, t.fg(cDim).Render("(no comments)"))
+	}
+	// Scroll by row so the cursor thread and its expanded replies stay near
+	// the middle of the pane.
+	cursorRow := 0
+	for i, r := range rows {
+		if r.root == s.QueueCursor {
+			cursorRow = i
+			break
+		}
+	}
+	scroll := cursorRow - innerH/2
+	if max := len(rows) - innerH; scroll > max {
+		scroll = max
 	}
 	if scroll < 0 {
 		scroll = 0
 	}
-	if max := len(entries) - visible; max > 0 && scroll > max {
-		scroll = max
-	}
-	if len(entries) == 0 {
-		content = append(content, t.fg(cDim).Render("(no comments)"))
-	}
-	for i := scroll; i < len(entries) && len(content) < innerH; i++ {
-		e := entries[i]
-		c := e.c
-		cursor := "  "
-		if i == s.QueueCursor {
-			cursor = t.fg(cMarker).Render("▸ ")
-		}
-		badge := "[" + c.State + "]"
-		color := cPending
-		switch c.State {
-		case "stale":
-			color = cStale
-		case "sent", "resolved":
-			color = cSent
-		}
-		if isAgentComment(c) {
-			color = cAgent
-		}
-		scope := c.Scope
-		if scope == "" {
-			scope = wire.ScopeLine
-		}
-		loc := fmt.Sprintf("%s:%d", c.Path, c.StartLine)
-		if scope == wire.ScopeFile {
-			loc = c.Path
-		}
-		indent := strings.Repeat("  ", e.depth)
-		reply := ""
-		if e.depth > 0 {
-			reply = "↳ "
-		}
-		line := cursor + indent + reply + t.fg(color).Render(badge) + t.fg(cDim).Render(" ["+scope+"] ") +
-			t.fg(cText).Render(loc)
-		if c.Author == wire.AuthorAgent {
-			line += t.fg(cAgent).Render(" ◆ agent")
-		}
-		if c.Body != "" {
-			line += t.fg(cDim).Render(" " + c.Body)
-		}
-		content = append(content, line)
+	for i := scroll; i < len(rows) && len(content) < innerH; i++ {
+		content = append(content, rows[i].text)
 	}
 	return paneBoxTitle(content, w, h, s.Focus == PaneQueue, queueTitle(s), t)
 }
@@ -1568,7 +1871,7 @@ func inlineComments(s State, path string, line int, side string, t theme) string
 		return ""
 	}
 	var out string
-	for _, c := range orderedComments(s) {
+	for _, c := range visibleComments(s) {
 		if !matchesComment(c, path, line, side) {
 			continue
 		}
@@ -1586,7 +1889,7 @@ func hunkComments(s State, path, fingerprint string) []wire.Comment {
 		return nil
 	}
 	var out []wire.Comment
-	for _, c := range orderedComments(s) {
+	for _, c := range visibleComments(s) {
 		if c.Path == path && commentScope(c) == wire.ScopeHunk && c.HunkFingerprint == fingerprint {
 			out = append(out, c)
 		}
@@ -1599,7 +1902,7 @@ func fileComments(s State, path string) []wire.Comment {
 		return nil
 	}
 	var out []wire.Comment
-	for _, c := range orderedComments(s) {
+	for _, c := range visibleComments(s) {
 		if c.Path == path && commentScope(c) == wire.ScopeFile {
 			out = append(out, c)
 		}
@@ -1613,6 +1916,9 @@ func commentBadge(c wire.Comment, t theme) string {
 		marker, color = "⚠", cStale
 	} else if isAgentComment(c) {
 		marker, color = "◆", cAgent
+	}
+	if isReply(c) {
+		marker = "↳ " + marker
 	}
 	body := c.Body
 	if i := strings.IndexByte(body, '\n'); i >= 0 {

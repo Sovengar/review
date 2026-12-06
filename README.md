@@ -13,7 +13,7 @@ a valid side of a diff. Every scope resolves to one or two immutable refs:
 
 | Scope | Diff |
 | --- | --- |
-| `turn` | previous turn snapshot → current turn snapshot |
+| `turn` | the snapshot that opened this turn → the newest snapshot |
 | `session` | first turn snapshot → current turn snapshot |
 | `workingtree` | `HEAD` → a workingtree snapshot captured when the scope opens |
 | `commit` | first parent of the commit → the commit (`--rev`) |
@@ -95,7 +95,7 @@ Diagnostics go to stderr. Exit codes: `0` ok, `1` error, `2` usage.
 
 ```sh
 review version
-review snapshot   [--session S] [--kind turn|workingtree]
+review snapshot   [--session S] [--kind turn|workingtree] [--turn-start]
 review scope      <turn|session|workingtree> [--session S]
 review scope      commit --rev REV [--session S]
 review scope      commits --from REV --to REV [--session S]
@@ -158,6 +158,11 @@ review tui --scope workingtree --watch
 settle, then captures a fresh workingtree snapshot and reloads the diff. It is
 debounced; no stdout is written while the cockpit is running.
 
+Turn and session scopes are live without any flag: the cockpit polls the ref
+names and the recorded turn boundary, so a finished agent turn appears in an
+open side pane on its own. The cursor stays on the same file and line, and an
+empty turn falls back to the working tree like the first open does.
+
 For a pager-friendly escape hatch, pipe the raw patch instead of opening the
 cockpit:
 
@@ -170,28 +175,49 @@ works.
 
 ## Cockpit
 
+Changed lines use delta's within-line diff: the removed and added sides of a
+block are paired, tokenised and aligned, and only the sections that really
+changed get a red or green block. No line is tinted end to end, so the diff
+stays quiet and the eye lands on the words that moved. A line with no
+homologous partner shows no block at all; the coloured gutter sign still marks
+it as added or removed.
+
 The TUI is a pure projection of one `State` struct. It performs no git invocation
 and no store mutation logic; tree, file, comment, bundle and handoff operations go
 through the `review` service.
 
-Keys: `tab` scope · `t` commit hashes picker · `j`/`k` move · `J`/`K` hunk ·
+Keys: `tab` scope · `ctrl-c` commit hashes picker · `j`/`k` move · `J`/`K` hunk ·
 `{`/`}` file · `g`/`G` first/last line · `/` search · `[`/`]` comment ·
-`enter` open · `a` agent notes · `v` layout (stacked/split/none/auto) ·
-`c` line comment · `C` file comment · `e` explorer · `E` $EDITOR ·
-`Q` comments overlay · `T` requirement tests overlay · `x` delete ·
+`enter` open · `v` view menu (`v` layout stacked/split/none/auto · `r` agent replies ·
+`esc` cancel) ·
+`c` comment menu (`c` line/hunk · `f` file · `x` expand · `esc` cancel) ·
+`e` explorer ·
+`E` $EDITOR · `C` comments overlay · `T` requirement tests overlay ·
+`x` delete · `space` open/collapse thread ·
 `s` send · `q`/`esc` cancel. `review --help` prints the same table.
 
-The commit hashes picker (`t`) lists the repository commits newest first with short
+The comment menu and the view menu are not overlays: pressing `c` or `v` in the
+diff swaps the keybind section for its own keys, and any key outside the menu cancels it and keeps its
+normal meaning. From the explorer `c` comments the whole file directly, because
+a file row has no line to anchor to. `x` expands the comment under the cursor;
+when a file carries several file-level comments, repeating `cx` walks them and
+the diff footer shows which one is current (`2/3`).
+
+The commit hashes picker (`ctrl-c`) lists the repository commits newest first with short
 hash, date and subject. `enter` reviews one commit. `space` marks a range
 endpoint, then `enter` reviews the inclusive range between the mark and the
 cursor. `esc` closes the picker without changing scope. The title shows the
 scope and the short commit ids. Comments anchor and reanchor against the `to`
 commit, so the usual comment, queue, send and bundle flow keeps working.
 
-Agent notes are comments with `--author agent`. They stay hidden until you
-press `a`, and a reply (`review comment add --parent <id>`) renders indented
-under the comment it answers. Both travel into the bundle: replies grouped under
-their root, agent notes in their own section.
+A comment and a reply differ by shape, not by authorship: a reply is
+`review comment add --parent <id>`, and either one can be written by the user
+or by the agent (`--author agent`). Navigation walks threads only, so a reply
+is never a stop of its own: the comments overlay counts it under its root
+(`space` opens the conversation) and the comment overlay shows the whole
+thread. Agent-authored comments stay hidden in the diff until you press `vr`;
+the overlays always list them. Both travel into the bundle, replies grouped
+under the root they answer with their author named on the reply heading.
 
 `review tui --task <id>` enables the `T` overlay: one row per ACCEPTANCE
 CRITERIA bullet of the tsk task, each with its verdict and the tests that pin
@@ -250,13 +276,17 @@ The user-owned installation is what Pi loads for every project.
 
 `/review` opens the last turn, `/review session` opens the whole session, and
 `/review workingtree` pins a workingtree snapshot. Commit scopes are available
-through the cockpit picker (`t`); the Pi full command always passes `--scope`
+through the cockpit picker (`ctrl-c`); the Pi full command always passes `--scope`
 and `--session` explicitly (the older `workspace` name is
 still accepted as an alias). Optional `steer` / `followUp` select the Pi
 delivery mode. The binary is `$REVIEW_BIN`, falling back to
 `review` on `PATH`.
 
-The extension snapshots on `agent_start` and `agent_settled`, suspends Pi's TUI
+The extension records the turn boundary on `agent_start` (`snapshot
+--turn-start`) and closes it on `agent_settled` (`--turn-end`), so `turn` is the
+work of the current turn even when that turn changed nothing. While a turn is
+still running and has not written a snapshot yet, `turn` keeps showing the
+previous finished turn instead of going blank. It suspends Pi's TUI
 with `tui.stop()` while the cockpit runs, restores it with `tui.start()`, and
 re-derives the session id from Pi's session file on every hook.
 

@@ -71,7 +71,7 @@ func (s *Service) OpenScope(scope string) (wire.View, error) {
 
 // OpenScopeSpec resolves a parameterised scope and projects it as one view.
 func (s *Service) OpenScopeSpec(sp Scope) (wire.View, error) {
-	refs, err := s.Snapshots.ResolveScopeSpec(sp)
+	refs, err := s.Snapshots.ResolveScopeSpec(s.withTurnStart(sp))
 	if err != nil {
 		return wire.View{}, err
 	}
@@ -296,9 +296,55 @@ func (s *Service) RawDiff(scope string) (string, error) {
 	return s.RawDiffScope(ScopeOf(scope))
 }
 
+// ScopeToken is a cheap change token for a scope that never creates a
+// snapshot: the cockpit polls it so an open turn or session pane follows the
+// agent. An empty token means the scope cannot be watched this way.
+func (s *Service) ScopeToken(sp Scope) string {
+	turns, err := s.Snapshots.TurnSnapshots()
+	if err != nil || len(turns) == 0 {
+		return ""
+	}
+	newest := turns[len(turns)-1].Ref
+	switch sp.Kind {
+	case snapshot.ScopeTurn:
+		ref, open := s.Store.TurnState(s.Session)
+		return fmt.Sprintf("%s|%t|%s", ref, open, newest)
+	case snapshot.ScopeSession:
+		return newest
+	}
+	return ""
+}
+
+// AgentRepliesPref is the stored agent-reply toggle for this session.
+func (s *Service) AgentRepliesPref() bool { return s.Store.AgentReplies(s.Session) }
+
+// SaveAgentRepliesPref stores the reply toggle so a reopen keeps it.
+func (s *Service) SaveAgentRepliesPref(on bool) error { return s.Store.SaveAgentReplies(s.Session, on) }
+
+// CommentsToken is a cheap change token for this session's comments, so an
+// open cockpit can show a reply the moment the agent writes it.
+func (s *Service) CommentsToken() string {
+	comments, err := s.Store.ListComments(s.Session)
+	if err != nil || len(comments) == 0 {
+		return "0"
+	}
+	last := comments[len(comments)-1]
+	return fmt.Sprintf("%d|%s|%s", len(comments), last.ID, last.State)
+}
+
+// withTurnStart fills the current turn boundary from session state. It is the
+// single reader of that state, so the TUI, the raw diff, the bundle, the API
+// report and coverage all resolve the same turn.
+func (s *Service) withTurnStart(sp Scope) Scope {
+	if sp.Kind == snapshot.ScopeTurn && sp.TurnStart == "" {
+		sp.TurnStart, sp.TurnOpen = s.Store.TurnState(s.Session)
+	}
+	return sp
+}
+
 // RawDiffScope resolves a parameterised scope and returns its unified patch.
 func (s *Service) RawDiffScope(sp Scope) (string, error) {
-	refs, err := s.Snapshots.ResolveScopeSpec(sp)
+	refs, err := s.Snapshots.ResolveScopeSpec(s.withTurnStart(sp))
 	if err != nil {
 		return "", err
 	}

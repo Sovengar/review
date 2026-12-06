@@ -50,9 +50,13 @@ type State struct {
 	HiddenFiles   bool
 	HiddenContent bool
 	HiddenQueue   bool
-	InfoLine      bool
 	Layout        string
-	AgentNotes    bool
+	// AgentReplies shows agent-authored comments in the diff pane. The
+	// comments overlay ignores it, so a reply stays readable there.
+	AgentReplies bool
+	// OpenThread is the thread id whose replies the comments overlay lists
+	// under their root. Empty means every thread is collapsed.
+	OpenThread string
 
 	// TaskID is the tsk task whose requirements the Tests overlay maps.
 	TaskID        string
@@ -65,6 +69,25 @@ type State struct {
 	SearchQuery   string
 	SearchInput   string
 	SearchIndex   int
+
+	// SubmenuOpen shows the key menu of the last c or v press. It lists the
+	// keys behind that prefix, so one key never guesses the action.
+	SubmenuOpen bool
+	// SubmenuKind names the open menu: the comment menu c opens or the view
+	// menu v opens. It is empty while SubmenuOpen is false.
+	SubmenuKind string
+	// Expanded is the comment shown full-body in a read-only overlay, or nil.
+	Expanded *wire.Comment
+	// FileCommentCursor walks the file-level comments of the open file, so x
+	// can reach all of them and not only the first or the last.
+	FileCommentCursor int
+	// ExpandedGroup is the list the comment overlay browses: every comment that
+	// shares the anchor of the one x opened.
+	ExpandedGroup []wire.Comment
+	// ExpandedCursor is the entry the overlay cursor sits on.
+	ExpandedCursor int
+	// ExpandedOpen records the entries whose body is unfolded.
+	ExpandedOpen map[string]bool
 
 	// PickerOpen shows the repository commit picker as a modal overlay.
 	PickerOpen    bool
@@ -100,6 +123,13 @@ type ScopeOpener interface {
 	OpenScopeSpec(review.Scope) (wire.View, error)
 }
 
+// RepliesPrefs is the optional capability that remembers the agent-reply
+// toggle across cockpit restarts. Without it the toggle starts hidden.
+type RepliesPrefs interface {
+	AgentRepliesPref() bool
+	SaveAgentRepliesPref(on bool) error
+}
+
 // CommitLister is the optional capability behind the commit picker.
 type CommitLister interface {
 	ListCommits(limit int) ([]wire.Commit, error)
@@ -113,7 +143,18 @@ type Model struct {
 	Service     Service
 	HandoffPath string
 	Delivery    string
-	Finish      func(action string) error
+	// Finish writes the handoff. It receives the scope the cockpit is on
+	// now, which can differ from the requested one (see NewModelScope).
+	Finish func(action string, sp review.Scope) error
+
+	// keepOpen makes send a non-terminal action: the cockpit writes the
+	// handoff, reloads the comments and stays on screen. The side-pane
+	// variant of the Pi extension polls the handoff file, so the cockpit may
+	// outlive one send.
+	keepOpen bool
+	// sent records that a send already happened, so a later quit writes no
+	// second handoff (the extension consumed the first one).
+	sent bool
 
 	cache            map[string]wire.File
 	pendingSelection bool
@@ -121,6 +162,16 @@ type Model struct {
 	commentNav       bool
 	searchSaved      searchCursor
 	scope            review.Scope
+	// fallbackFrom is the turn or session kind whose empty view pushed the
+	// cockpit to the working tree. A live update returns to it as soon as it
+	// has content again.
+	fallbackFrom string
+	// liveTokens memoises the watched scope tokens, so a poll reloads only
+	// when a snapshot or a turn boundary actually moved.
+	liveTokens map[string]string
+	// commentToken memoises the session comment state for the same poll.
+	commentToken string
+	commentSeen  bool
 }
 
 // Option customises a Model without growing the positional signature.
@@ -129,15 +180,31 @@ type Option func(*Model)
 // WithTask names the tsk task behind the requirement coverage overlay.
 func WithTask(id string) Option { return func(m *Model) { m.State.TaskID = id } }
 
+// WithKeepOpen makes send keep the cockpit running. It is the side-pane mode:
+// the handoff consumer polls the file, so the process does not have to exit.
+func WithKeepOpen() Option { return func(m *Model) { m.keepOpen = true } }
+
 func NewModel(svc Service, session, scope, handoffPath, delivery string, opts ...Option) (*Model, error) {
 	return NewModelScope(svc, session, review.ScopeOf(scope), handoffPath, delivery, opts...)
 }
 
 // NewModelScope opens a parameterised scope (commit or commits included).
+// A turn or session scope with nothing in it falls back to the working tree:
+// an empty session is common (a new session has one snapshot), and a cockpit
+// with no files cannot take a comment at all.
 func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, delivery string, opts ...Option) (*Model, error) {
 	view, err := openScope(svc, sp)
 	if err != nil {
 		return nil, err
+	}
+	emptyScope, fellBack := "", false
+	fallbackFrom := ""
+	if len(view.Files) == 0 && (sp.Kind == review.ScopeTurn || sp.Kind == review.ScopeSession) {
+		if wt, werr := openScope(svc, review.ScopeOf(review.ScopeWorkingTree)); werr == nil && len(wt.Files) > 0 {
+			emptyScope, fellBack = sp.Kind, true
+			fallbackFrom = sp.Kind
+			sp, view = review.ScopeOf(review.ScopeWorkingTree), wt
+		}
 	}
 	sort.SliceStable(view.Files, func(i, j int) bool { return view.Files[i].Path < view.Files[j].Path })
 	tree, err := svc.ListTree(view.Refs.To)
@@ -145,11 +212,12 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 		return nil, err
 	}
 	m := &Model{
-		Service:     svc,
-		HandoffPath: handoffPath,
-		Delivery:    delivery,
-		cache:       make(map[string]wire.File),
-		scope:       sp,
+		Service:      svc,
+		HandoffPath:  handoffPath,
+		Delivery:     delivery,
+		cache:        make(map[string]wire.File),
+		scope:        sp,
+		fallbackFrom: fallbackFrom,
 		State: State{
 			Scope:       sp.Kind,
 			Session:     session,
@@ -169,6 +237,14 @@ func NewModelScope(svc Service, session string, sp review.Scope, handoffPath, de
 	}
 	if len(view.Files) > 0 {
 		_ = m.openPath(view.Files[0].Path)
+	}
+	// Restore the stored reply toggle before anything reads it.
+	if prefs, ok := svc.(RepliesPrefs); ok && prefs.AgentRepliesPref() {
+		m.State.AgentReplies = true
+	}
+	// openPath clears the footer, so the fallback note is set last.
+	if fellBack {
+		m.State.Message = emptyScope + " scope empty · showing working tree"
 	}
 	return m, nil
 }
@@ -214,18 +290,35 @@ func (m *Model) Update(msg KeyMsg) bool {
 		m.updatePicker(k)
 		return false
 	}
+	if m.State.SubmenuOpen {
+		if m.updateSubmenu(k) {
+			return false
+		}
+		// A key outside the menu cancels it and keeps its normal meaning.
+	}
+	if m.State.Expanded != nil {
+		if m.updateExpanded(k) {
+			return false
+		}
+		// A key outside the overlay closes it and keeps its normal meaning.
+	}
 	if m.State.SearchEditing {
 		m.updateSearchInput(k)
 		return false
 	}
-	if k == "esc" && m.State.SearchActive {
-		m.clearSearch(true)
+	if k == "esc" {
+		m.abort()
 		return false
 	}
 	switch k {
-	case "q", "esc", "ctrl-c":
+	case "q":
+		if m.keepOpen && m.sent {
+			// The sent handoff was already consumed: quitting writes nothing,
+			// so the poller never reports a cancel after a delivery.
+			return true
+		}
 		if m.Finish != nil {
-			if err := m.Finish(wire.ActionCancel); err != nil {
+			if err := m.Finish(wire.ActionCancel, m.scope); err != nil {
 				m.State.Message = err.Error()
 				return false
 			}
@@ -233,34 +326,32 @@ func (m *Model) Update(msg KeyMsg) bool {
 		return true
 	case "s":
 		if m.Finish != nil {
-			if err := m.Finish(wire.ActionSend); err != nil {
+			if err := m.Finish(wire.ActionSend, m.scope); err != nil {
 				m.State.Message = err.Error()
 				return false
 			}
 		}
-		return true
+		if !m.keepOpen {
+			return true
+		}
+		m.sent = true
+		m.reloadComments()
+		m.State.Message = "sent; cockpit stays open, q closes it"
+		return false
 	case "tab":
 		m.cycleScope()
-	case "t":
+	case "ctrl-c":
 		m.openPicker()
 	case "e":
 		m.toggleExplorer()
-	case "Q":
+	case "C":
 		m.toggleComments()
 	case "T":
 		m.toggleCoverage()
-	case "i":
-		m.State.InfoLine = !m.State.InfoLine
 	case "v":
-		m.cycleLayout()
-	case "a":
-		m.State.AgentNotes = !m.State.AgentNotes
-		if m.State.AgentNotes {
-			m.State.Message = "agent notes: shown"
-		} else {
-			m.State.Message = "agent notes: hidden"
-		}
-		m.clampQueueCursor()
+		m.openViewSubmenu()
+	case "space":
+		m.toggleThread()
 	case "j", "down":
 		m.move(1)
 	case "k", "up":
@@ -288,21 +379,21 @@ func (m *Model) Update(msg KeyMsg) bool {
 	case "{":
 		m.gotoFile(-1)
 	case "enter":
-		if m.State.Focus == PaneFiles {
+		switch m.State.Focus {
+		case PaneFiles:
 			m.openSelectedFile()
+		case PaneQueue:
+			m.openQueuedComment()
 		}
 	case "c":
-		scope := wire.ScopeLine
-		if m.State.Focus == PaneContent && m.State.CursorHeader {
-			scope = wire.ScopeHunk
+		// The explorer only holds files, so c has one honest meaning there.
+		if m.State.Focus == PaneFiles {
+			if err := m.beginComment(wire.ScopeFile); err != nil {
+				m.State.Message = err.Error()
+			}
+			break
 		}
-		if err := m.beginComment(scope); err != nil {
-			m.State.Message = err.Error()
-		}
-	case "C":
-		if err := m.beginComment(wire.ScopeFile); err != nil {
-			m.State.Message = err.Error()
-		}
+		m.openSubmenu()
 	case "/":
 		m.startSearch()
 	case "n":
@@ -314,8 +405,8 @@ func (m *Model) Update(msg KeyMsg) bool {
 	case "[":
 		m.gotoComment(-1)
 	case "x", "delete":
-		if m.State.Focus == PaneQueue && len(queueComments(m.State)) > 0 {
-			comments := orderedComments(m.State)
+		if m.State.Focus == PaneQueue && len(threadRoots(m.State)) > 0 {
+			comments := threadRoots(m.State)
 			idx := clamp(m.State.QueueCursor, 0, len(comments)-1)
 			c := comments[idx]
 			if err := m.Service.DeleteComment(c.ID); err != nil {
@@ -351,7 +442,7 @@ func (m *Model) cycleLayout() {
 	default: // "", stacked, and the legacy unified value
 		m.State.Layout = LayoutSplit
 	}
-	m.State.Message = "layout: " + layoutLabel(m.State.Layout)
+	m.State.Message = "layout: " + layoutTitle(m.State.Layout)
 }
 
 func (m *Model) switchScope(sp review.Scope) {
@@ -367,10 +458,18 @@ func (m *Model) switchScope(sp review.Scope) {
 		return
 	}
 	m.scope = sp
+	m.fallbackFrom = ""
+	m.liveTokens = nil
 	m.State.Scope = sp.Kind
 	m.State.ScopeRev = sp.Rev
 	m.State.ScopeFrom = sp.From
 	m.State.ScopeTo = sp.To
+	m.State.SubmenuOpen = false
+	m.State.SubmenuKind = ""
+	m.State.Expanded = nil
+	m.State.ExpandedGroup = nil
+	m.State.ExpandedCursor = 0
+	m.State.ExpandedOpen = nil
 	m.State.PickerOpen = false
 	m.State.PickerCommits = nil
 	m.State.PickerStart = -1
@@ -379,6 +478,7 @@ func (m *Model) switchScope(sp review.Scope) {
 	m.State.Comments = view.Comments
 	m.State.FileCursor = 0
 	m.State.LineCursor = 0
+	m.State.FileCommentCursor = 0
 	m.State.HunkCursor = 0
 	m.State.QueueCursor = 0
 	m.State.CursorHeader = false
@@ -398,6 +498,108 @@ func (m *Model) switchScope(sp review.Scope) {
 	if err := m.openPath(view.Files[0].Path); err != nil {
 		m.State.LoadError = err.Error()
 	}
+}
+
+// refreshScope re-opens the active scope against the newest refs, keeping the
+// cursor on the same file and line while they still exist. It is the live mode
+// of the side pane: a finished agent turn must appear without a keypress.
+func (m *Model) refreshScope() {
+	path := m.State.File.Path
+	line := m.State.LineCursor
+	focus := m.State.Focus
+	m.switchScope(m.scope)
+	if len(m.State.View.Files) == 0 && (m.scope.Kind == review.ScopeTurn || m.scope.Kind == review.ScopeSession) {
+		kind := m.scope.Kind
+		if wt, err := openScope(m.Service, review.ScopeOf(review.ScopeWorkingTree)); err == nil && len(wt.Files) > 0 {
+			m.switchScope(review.ScopeOf(review.ScopeWorkingTree))
+			m.fallbackFrom = kind
+			m.State.Message = kind + " scope empty · showing working tree"
+			return
+		}
+	}
+	if len(m.State.View.Files) == 0 {
+		m.State.Focus = focus
+		return
+	}
+	for i, f := range m.State.View.Files {
+		if f.Path != path {
+			continue
+		}
+		m.State.FileCursor = i
+		if err := m.openPath(path); err != nil {
+			m.State.LoadError = err.Error()
+		}
+		if n := len(m.State.File.Lines); n > 0 {
+			m.State.LineCursor = clamp(line, 0, n-1)
+		}
+		break
+	}
+	m.State.Focus = focus
+}
+
+// Follow re-reads the live scopes on one poll. It reloads the active turn or
+// session scope when its token moved and returns from the working-tree
+// fallback once the empty kind has files again. It returns true when the frame
+// changed.
+func (m *Model) Follow() bool {
+	if m.State.Editor || m.State.SearchEditing || m.State.PickerOpen {
+		return false
+	}
+	changed := m.followScope()
+	// An agent reply can arrive from another process (the agent itself, a
+	// script, another pane). Comments ride the same poll so the note shows up
+	// without a keypress.
+	if watcher, ok := m.Service.(CommentWatcher); ok {
+		token := watcher.CommentsToken()
+		if m.commentSeen && token != m.commentToken {
+			m.reloadComments()
+			changed = true
+		}
+		m.commentSeen, m.commentToken = true, token
+	}
+	return changed
+}
+
+// followScope reloads the active scope when a snapshot or the turn boundary
+// moved, and returns from the working-tree fallback once its kind has files.
+func (m *Model) followScope() bool {
+	watcher, ok := m.Service.(ScopeWatcher)
+	if !ok {
+		return false
+	}
+	kinds := []string{review.ScopeTurn, review.ScopeSession}
+	tokens := make(map[string]string, len(kinds))
+	for _, kind := range kinds {
+		tokens[kind] = watcher.ScopeToken(review.ScopeOf(kind))
+	}
+	previous := m.liveTokens
+	m.liveTokens = tokens
+	if previous == nil {
+		return false
+	}
+	active := m.State.Scope
+	if active == review.ScopeTurn || active == review.ScopeSession {
+		if tokens[active] == "" || tokens[active] == previous[active] {
+			return false
+		}
+		m.refreshScope()
+		if m.fallbackFrom == "" {
+			// refreshScope keeps the fallback note when the turn went empty.
+			m.State.Message = active + " updated"
+		}
+		return true
+	}
+	kind := m.fallbackFrom
+	if kind == "" || active != review.ScopeWorkingTree || tokens[kind] == "" || tokens[kind] == previous[kind] {
+		return false
+	}
+	view, err := openScope(m.Service, review.ScopeOf(kind))
+	if err != nil || len(view.Files) == 0 {
+		return false
+	}
+	m.switchScope(review.ScopeOf(kind))
+	m.State.Message = kind + " updated"
+	return true
 }
 
 func (m *Model) cycleScope() {
@@ -544,6 +746,296 @@ func (m *Model) toggleCoverage() {
 	m.State.CoverageError = ""
 }
 
+// submenuEntry is one row of a key submenu.
+type submenuEntry struct {
+	key  string
+	desc string
+}
+
+// The two menus a key prefix opens. c is the comment menu and v the view menu.
+const (
+	SubmenuComment = "comment"
+	SubmenuView    = "view"
+)
+
+// commentSubmenuEntries lists the actions behind c. It is the single source of
+// the rendered menu and of the keys updateSubmenu accepts.
+func commentSubmenuEntries() []submenuEntry {
+	return []submenuEntry{
+		{"c", "line/hunk"},
+		{"f", "file"},
+		{"x", "expand"},
+		{"esc", "cancel"},
+	}
+}
+
+// viewSubmenuEntries lists the actions behind v.
+func viewSubmenuEntries() []submenuEntry {
+	return []submenuEntry{
+		{"v", "layout config"},
+		{"r", "reply visibility"},
+		{"esc", "cancel"},
+	}
+}
+
+// submenuEntriesOf returns the entries of the open menu kind.
+func submenuEntriesOf(kind string) []submenuEntry {
+	if kind == SubmenuView {
+		return viewSubmenuEntries()
+	}
+	return commentSubmenuEntries()
+}
+
+// openSubmenu opens the comment menu instead of starting a comment directly:
+// c never guesses the scope, the menu names it.
+func (m *Model) openSubmenu() {
+	if m.State.File.Path == "" {
+		m.State.Message = "open a file first"
+		return
+	}
+	m.State.SubmenuOpen = true
+	m.State.SubmenuKind = SubmenuComment
+	m.State.Message = ""
+}
+
+// openViewSubmenu opens the view menu: v never guesses whether the reviewer
+// wants the layout or the reply visibility.
+func (m *Model) openViewSubmenu() {
+	m.State.SubmenuOpen = true
+	m.State.SubmenuKind = SubmenuView
+	m.State.Message = ""
+}
+
+// toggleReplies shows or hides the agent-authored comments and saves the
+// choice, so the next open starts the same way.
+func (m *Model) toggleReplies() {
+	m.State.AgentReplies = !m.State.AgentReplies
+	if prefs, ok := m.Service.(RepliesPrefs); ok {
+		_ = prefs.SaveAgentRepliesPref(m.State.AgentReplies)
+	}
+	if m.State.AgentReplies {
+		m.State.Message = "agent replies: shown"
+	} else {
+		m.State.Message = "agent replies: hidden"
+	}
+	m.clampQueueCursor()
+}
+
+// updateSubmenu handles one key while the menu is open. It reports whether the
+// key belonged to the menu; a key outside it cancels the menu and keeps its
+// normal meaning, so the cockpit never waits for a second keystroke.
+func (m *Model) updateSubmenu(k string) bool {
+	kind := m.State.SubmenuKind
+	m.State.SubmenuOpen = false
+	m.State.SubmenuKind = ""
+	if k == "esc" {
+		m.State.Message = ""
+		return true
+	}
+	if kind == SubmenuView {
+		switch k {
+		case "v":
+			m.cycleLayout()
+		case "r":
+			m.toggleReplies()
+		default:
+			return false
+		}
+		return true
+	}
+	switch k {
+	case "c":
+		scope := wire.ScopeLine
+		if m.State.Focus == PaneContent && m.State.CursorHeader {
+			scope = wire.ScopeHunk
+		}
+		if err := m.beginComment(scope); err != nil {
+			m.State.Message = err.Error()
+		}
+	case "f":
+		if err := m.beginComment(wire.ScopeFile); err != nil {
+			m.State.Message = err.Error()
+		}
+	case "x":
+		m.expandComment()
+	default:
+		return false
+	}
+	return true
+}
+
+// toggleThread expands the conversation under the selected root in the
+// comments overlay. Replies are read there, never as navigation stops.
+func (m *Model) toggleThread() {
+	if m.State.Focus != PaneQueue {
+		return
+	}
+	roots := threadRoots(m.State)
+	if len(roots) == 0 {
+		m.State.Message = "no comments"
+		return
+	}
+	root := roots[clamp(m.State.QueueCursor, 0, len(roots)-1)]
+	if m.State.OpenThread == root.ID {
+		m.State.OpenThread = ""
+		m.State.Message = "thread collapsed"
+		return
+	}
+	m.State.OpenThread = root.ID
+	m.State.Message = fmt.Sprintf("thread open · %d replies", len(repliesUnder(m.State.Comments, root.ID)))
+}
+
+// expandComment opens the comment under the cursor in a read-only overlay.
+// The queue cursor wins; otherwise the comment anchored to the current line,
+// hunk or file is used.
+func (m *Model) expandComment() {
+	c, ok := m.commentAtCursor()
+	if !ok {
+		m.State.Message = "no comment under the cursor"
+		return
+	}
+	group := anchorGroup(m.State, c)
+	cursor := 0
+	for i, g := range group {
+		if g.ID == c.ID {
+			cursor = i
+			break
+		}
+	}
+	m.State.Expanded = &c
+	m.State.ExpandedGroup = group
+	m.State.ExpandedCursor = cursor
+	m.State.ExpandedOpen = map[string]bool{}
+	if len(group) == 1 {
+		// A single anchor is one conversation: show it whole.
+		m.State.ExpandedOpen[c.ID] = true
+	} else {
+		m.State.ExpandedOpen[group[cursor].ID] = true
+	}
+	m.State.Message = ""
+}
+
+// anchorGroup returns every root comment that shares the anchor of c. A file
+// carries several file-level comments, and a line or a hunk can carry more than
+// one, so the overlay browses them instead of showing a single body.
+func anchorGroup(s State, c wire.Comment) []wire.Comment {
+	var out []wire.Comment
+	switch commentScope(c) {
+	case wire.ScopeFile:
+		out = fileComments(s, c.Path)
+	case wire.ScopeHunk:
+		for _, r := range threadRoots(s) {
+			if r.Path == c.Path && commentScope(r) == wire.ScopeHunk && r.HunkFingerprint == c.HunkFingerprint {
+				out = append(out, r)
+			}
+		}
+	case wire.ScopeLine:
+		for _, r := range threadRoots(s) {
+			if r.Path == c.Path && commentScope(r) == wire.ScopeLine && r.StartLine == c.StartLine {
+				out = append(out, r)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []wire.Comment{c}
+	}
+	return out
+}
+
+// updateExpanded handles one key while the comment overlay is open. It reports
+// whether the key belonged to the overlay.
+func (m *Model) updateExpanded(k string) bool {
+	last := maxInt(0, len(m.State.ExpandedGroup)-1)
+	switch k {
+	case "esc":
+		m.closeExpanded()
+	case "j", "down":
+		m.State.ExpandedCursor = clamp(m.State.ExpandedCursor+1, 0, last)
+	case "k", "up":
+		m.State.ExpandedCursor = clamp(m.State.ExpandedCursor-1, 0, last)
+	case " ", "enter":
+		m.toggleExpanded()
+	default:
+		m.closeExpanded()
+		return false
+	}
+	m.State.Message = ""
+	return true
+}
+
+// toggleExpanded folds or unfolds the entry under the overlay cursor.
+func (m *Model) toggleExpanded() {
+	if len(m.State.ExpandedGroup) == 0 {
+		return
+	}
+	if m.State.ExpandedOpen == nil {
+		m.State.ExpandedOpen = map[string]bool{}
+	}
+	c := m.State.ExpandedGroup[clamp(m.State.ExpandedCursor, 0, len(m.State.ExpandedGroup)-1)]
+	if m.State.ExpandedOpen[c.ID] {
+		delete(m.State.ExpandedOpen, c.ID)
+		return
+	}
+	m.State.ExpandedOpen[c.ID] = true
+}
+
+// closeExpanded drops the overlay and everything it remembered.
+func (m *Model) closeExpanded() {
+	m.State.Expanded = nil
+	m.State.ExpandedGroup = nil
+	m.State.ExpandedCursor = 0
+	m.State.ExpandedOpen = nil
+	m.State.Message = ""
+}
+
+// commentAtCursor resolves the comment the expanded view shows.
+func (m *Model) commentAtCursor() (wire.Comment, bool) {
+	if m.State.Focus == PaneQueue {
+		comments := threadRoots(m.State)
+		if len(comments) == 0 {
+			return wire.Comment{}, false
+		}
+		return comments[clamp(m.State.QueueCursor, 0, len(comments)-1)], true
+	}
+	path := m.State.File.Path
+	if path == "" {
+		return wire.Comment{}, false
+	}
+	line := m.State.LineCursor + 1
+	hunk := ""
+	if d, ok := m.currentDiff(); ok && m.State.HunkCursor < len(d.Hunks) {
+		hunk = d.Hunks[m.State.HunkCursor].Fingerprint
+	}
+	var fileComment wire.Comment
+	haveFile := false
+	for _, c := range threadRoots(m.State) {
+		if c.Path != path {
+			continue
+		}
+		switch commentScope(c) {
+		case wire.ScopeLine:
+			if c.StartLine == line {
+				return c, true
+			}
+		case wire.ScopeHunk:
+			if m.State.CursorHeader && hunk != "" && c.HunkFingerprint == hunk {
+				return c, true
+			}
+		case wire.ScopeFile:
+			fileComment, haveFile = c, true
+		}
+	}
+	if haveFile {
+		// A file can carry several comments: walk them instead of always
+		// resolving to the last one.
+		list := fileComments(m.State, path)
+		if len(list) > 0 {
+			fileComment = list[clamp(m.State.FileCommentCursor, 0, len(list)-1)]
+		}
+	}
+	return fileComment, haveFile
+}
+
 func (m *Model) toggleComments() {
 	if m.State.HiddenQueue {
 		m.State.HiddenQueue = false
@@ -570,72 +1062,101 @@ func (m *Model) focusVisiblePane() {
 	m.State.Focus = PaneContent
 }
 
+// isAgentComment reports whether the agent wrote this comment or reply.
 func isAgentComment(c wire.Comment) bool { return c.Author == wire.AuthorAgent }
 
+// isReply reports whether the comment answers another comment.
+func isReply(c wire.Comment) bool { return c.ParentID != "" }
+
+// commentVisible reports whether the diff pane shows this comment. The
+// comments overlay ignores the toggle, so a hidden reply stays readable there.
 func commentVisible(s State, c wire.Comment) bool {
-	return s.AgentNotes || !isAgentComment(c)
+	return s.AgentReplies || !isAgentComment(c)
 }
 
-type queuedComment struct {
-	c     wire.Comment
-	depth int
-}
-
-// queueComments returns the visible comments in thread order: roots in their
-// original order, each reply directly under the comment it answers.
-func queueComments(s State) []queuedComment {
-	visible := make([]wire.Comment, 0, len(s.Comments))
-	byID := make(map[string]wire.Comment, len(s.Comments))
+// visibleComments returns the comments the diff pane shows, in stored order. A
+// reply whose thread is hidden is hidden too, so a visible reply never dangles
+// without the comment it answers.
+func visibleComments(s State) []wire.Comment {
+	known := make(map[string]wire.Comment, len(s.Comments))
 	for _, c := range s.Comments {
-		if !commentVisible(s, c) {
-			continue
+		if c.ID != "" {
+			known[c.ID] = c
 		}
-		visible = append(visible, c)
-		byID[c.ID] = c
 	}
-	children := make(map[string][]wire.Comment)
-	var roots []wire.Comment
-	for _, c := range visible {
-		if c.ParentID != "" {
-			if _, ok := byID[c.ParentID]; ok {
-				children[c.ParentID] = append(children[c.ParentID], c)
+	memo := make(map[string]bool, len(s.Comments))
+	var visible func(c wire.Comment, depth int) bool
+	visible = func(c wire.Comment, depth int) bool {
+		if c.ID != "" {
+			if v, ok := memo[c.ID]; ok {
+				return v
+			}
+		}
+		allow := commentVisible(s, c)
+		if allow && isReply(c) {
+			if parent, ok := known[c.ParentID]; ok {
+				allow = depth < 32 && visible(parent, depth+1)
+			}
+		}
+		if c.ID != "" {
+			memo[c.ID] = allow
+		}
+		return allow
+	}
+	out := make([]wire.Comment, 0, len(s.Comments))
+	for _, c := range s.Comments {
+		if visible(c, 0) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// repliesUnder returns every reply below root, depth first, in stored order.
+// The caller chooses the visibility by the slice it passes in.
+func repliesUnder(comments []wire.Comment, rootID string) []wire.Comment {
+	var out []wire.Comment
+	if rootID == "" {
+		return out
+	}
+	seen := map[string]bool{rootID: true}
+	frontier := []string{rootID}
+	for len(frontier) > 0 {
+		id := frontier[0]
+		frontier = frontier[1:]
+		for _, c := range comments {
+			if c.ParentID != id || c.ID == "" || seen[c.ID] {
 				continue
 			}
+			seen[c.ID] = true
+			out = append(out, c)
+			frontier = append(frontier, c.ID)
+		}
+	}
+	return out
+}
+
+// threadRoots returns the visible comments that open a thread, in their
+// original order. Navigation walks these: a reply is never a stop of its own,
+// it is read inside the thread it answers.
+func threadRoots(s State) []wire.Comment {
+	visible := visibleComments(s)
+	known := make(map[string]bool, len(visible))
+	for _, c := range visible {
+		known[c.ID] = true
+	}
+	roots := make([]wire.Comment, 0, len(visible))
+	for _, c := range visible {
+		if isReply(c) && known[c.ParentID] {
+			continue
 		}
 		roots = append(roots, c)
 	}
-	var out []queuedComment
-	seen := map[string]bool{}
-	var add func(c wire.Comment, depth int)
-	add = func(c wire.Comment, depth int) {
-		if c.ID != "" && seen[c.ID] {
-			return
-		}
-		if c.ID != "" {
-			seen[c.ID] = true
-		}
-		out = append(out, queuedComment{c: c, depth: depth})
-		for _, child := range children[c.ID] {
-			add(child, depth+1)
-		}
-	}
-	for _, root := range roots {
-		add(root, 0)
-	}
-	return out
-}
-
-func orderedComments(s State) []wire.Comment {
-	entries := queueComments(s)
-	out := make([]wire.Comment, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, e.c)
-	}
-	return out
+	return roots
 }
 
 func (m *Model) clampQueueCursor() {
-	n := len(queueComments(m.State))
+	n := len(threadRoots(m.State))
 	if n == 0 {
 		m.State.QueueCursor = 0
 		return
@@ -646,7 +1167,7 @@ func (m *Model) clampQueueCursor() {
 }
 
 func (m *Model) gotoComment(d int) {
-	comments := orderedComments(m.State)
+	comments := threadRoots(m.State)
 	n := len(comments)
 	if n == 0 {
 		m.State.Message = "no comments"
@@ -661,6 +1182,64 @@ func (m *Model) gotoComment(d int) {
 		next = ((m.State.QueueCursor+d)%n + n) % n
 	}
 	m.commentNav = true
+	m.jumpToComment(next)
+}
+
+// openQueuedComment is the enter action of the comments queue: it takes the
+// cursor to the file and line of the comment it points at, closes the overlay
+// and gives the diff the focus back, so the code is readable.
+func (m *Model) openQueuedComment() {
+	comments := threadRoots(m.State)
+	if len(comments) == 0 {
+		m.State.Message = "no comments"
+		return
+	}
+	m.commentNav = true
+	m.jumpToComment(clamp(m.State.QueueCursor, 0, len(comments)-1))
+	m.State.HiddenQueue = true
+	m.State.HiddenContent = false
+	m.State.Focus = PaneContent
+}
+
+// abort is the esc action: it closes the topmost open surface, then steps back
+// to the diff pane. Only q quits, so esc never ends the cockpit.
+func (m *Model) abort() {
+	switch {
+	case m.State.SubmenuOpen:
+		m.State.SubmenuOpen = false
+		m.State.SubmenuKind = ""
+		m.State.Message = ""
+	case m.State.SearchActive:
+		m.clearSearch(true)
+	case m.State.ShowCoverage:
+		m.State.ShowCoverage = false
+		m.State.Message = ""
+	case !m.State.HiddenQueue:
+		m.State.HiddenQueue = true
+		if m.State.Focus == PaneQueue {
+			m.focusVisiblePane()
+		}
+		m.State.Message = ""
+	case m.State.Focus == PaneFiles:
+		m.State.HiddenFiles = true
+		m.State.HiddenContent = false
+		m.State.Focus = PaneContent
+		m.State.Message = ""
+	default:
+		m.State.Message = "nothing to abort · q quits"
+	}
+}
+
+// jumpToComment moves the cursor to the comment at index next of the queue
+// order, keeps the queue cursor on it and reports the position.
+func (m *Model) jumpToComment(next int) {
+	comments := threadRoots(m.State)
+	n := len(comments)
+	if n == 0 {
+		m.State.Message = "no comments"
+		return
+	}
+	next = clamp(next, 0, n-1)
 	m.State.QueueCursor = next
 	c := comments[next]
 	for i, f := range m.State.View.Files {
@@ -884,7 +1463,13 @@ func (m *Model) gotoFile(d int) {
 		m.State.Message = "only one changed file"
 		return
 	}
-	m.State.FileCursor = ((m.State.FileCursor+d)%n + n) % n
+	order := fileRowOrder(m.State)
+	pos := rowPos(order, m.State.FileCursor)
+	if pos < 0 {
+		m.State.FileCursor = ((m.State.FileCursor+d)%n + n) % n
+	} else {
+		m.State.FileCursor = order[((pos+d)%len(order)+len(order))%len(order)]
+	}
 	if err := m.openPath(m.selectedPath()); err != nil {
 		m.State.LoadError = err.Error()
 		return
@@ -955,16 +1540,21 @@ func (m *Model) move(d int) {
 		if len(m.State.View.Files) == 0 {
 			return
 		}
-		m.State.FileCursor = clamp(m.State.FileCursor+d, 0, len(m.State.View.Files)-1)
+		order := fileRowOrder(m.State)
+		pos := rowPos(order, m.State.FileCursor)
+		if pos < 0 {
+			m.State.FileCursor = clamp(m.State.FileCursor+d, 0, len(m.State.View.Files)-1)
+		} else {
+			m.State.FileCursor = order[clamp(pos+d, 0, len(order)-1)]
+		}
 		m.markSelection()
 	case PaneContent:
 		m.State.CursorHeader = false
 		m.State.LineCursor = clamp(m.State.LineCursor+d, 0, maxInt(0, len(m.State.File.Lines)-1))
 	case PaneQueue:
-		if len(m.State.Comments) == 0 {
-			return
+		if n := len(threadRoots(m.State)); n > 0 {
+			m.State.QueueCursor = clamp(m.State.QueueCursor+d, 0, n-1)
 		}
-		m.State.QueueCursor = clamp(m.State.QueueCursor+d, 0, len(m.State.Comments)-1)
 	}
 }
 
@@ -1057,6 +1647,7 @@ func (m *Model) openPath(path string) error {
 	m.State.File.Side = side
 	m.cache[key] = file
 	m.State.LineCursor = 0
+	m.State.FileCommentCursor = 0
 	m.State.CursorHeader = false
 	if file.Binary {
 		m.State.Message = "binary file: listed but not commentable"
@@ -1114,9 +1705,15 @@ func (m *Model) commitEditor() error {
 	if scope == "" {
 		scope = wire.ScopeLine
 	}
+	// A deleted file only exists on the old side, so its comment anchors to the
+	// from ref; the to ref would reject the path as missing.
+	ref := m.State.View.Refs.To
+	if m.State.File.Side == wire.SideOld {
+		ref = m.State.View.Refs.From
+	}
 	in := review.CommentInput{
 		Path: m.State.File.Path, Side: m.State.File.Side,
-		Scope: scope, SnapshotRef: m.State.View.Refs.To, Body: m.State.EditorText,
+		Scope: scope, SnapshotRef: ref, Body: m.State.EditorText,
 	}
 	switch scope {
 	case wire.ScopeFile:

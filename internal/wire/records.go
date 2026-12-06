@@ -240,6 +240,29 @@ type Handoff struct {
 
 func (Handoff) RecordType() string { return "handoff" }
 
+const (
+	// VerdictPass and VerdictFix mirror the swe-pipeline gate vocabulary, so a
+	// recorded verdict feeds record-review without translation.
+	VerdictPass = "pass"
+	VerdictFix  = "fix"
+)
+
+// Verdict is one agent-led review conclusion: the decision the agent reached,
+// the severity counts of its findings and the refs it judged. The agent-led
+// review type records it; the human adjudicates it in the cockpit.
+type Verdict struct {
+	Envelope
+	Session  string         `json:"session"`
+	Scope    string         `json:"scope"`
+	Refs     Refs           `json:"refs"`
+	Decision string         `json:"decision"`
+	Summary  string         `json:"summary,omitempty"`
+	Severity map[string]int `json:"severity,omitempty"`
+	Author   string         `json:"author,omitempty"`
+}
+
+func (Verdict) RecordType() string { return "verdict" }
+
 type Error struct {
 	Envelope
 	Code    string `json:"code"`
@@ -251,9 +274,11 @@ func (Error) RecordType() string { return "error" }
 
 type Ack struct {
 	Envelope
-	OK       bool      `json:"ok"`
-	Message  string    `json:"message,omitempty"`
-	Comments []Comment `json:"comments,omitempty"`
+	OK        bool       `json:"ok"`
+	Message   string     `json:"message,omitempty"`
+	Comments  []Comment  `json:"comments,omitempty"`
+	Verdicts  []Verdict  `json:"verdicts,omitempty"`
+	Snapshots []Snapshot `json:"snapshots,omitempty"`
 }
 
 func (Ack) RecordType() string { return "ack" }

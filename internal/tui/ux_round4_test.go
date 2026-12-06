@@ -93,8 +93,8 @@ func TestNewKeybindDescriptionsAndRemovedKeys(t *testing.T) {
 	m.State.Width, m.State.Height = 200, 40
 	text := keybindText(m.State)
 	for _, want := range []string{
-		"c comment line/hunk", "C comment file", "E edit", "e explorer",
-		"Q comments", "tab scope",
+		"c comment", "C comments", "E edit", "e explorer",
+		"tab scope",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("keybind bar missing %q: %q", want, text)

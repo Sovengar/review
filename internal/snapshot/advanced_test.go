@@ -162,3 +162,71 @@ func TestResolveWorkspaceOnUnbornHead(t *testing.T) {
 		t.Fatalf("unborn workingtree refs=%+v", refs)
 	}
 }
+
+func TestResolveTurnScopeOpenWithoutSnapshotShowsPreviousTurn(t *testing.T) {
+	dir := newRepo(t)
+	m, _ := New(repo(t, dir), "s")
+	t1, err := m.CaptureTurn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o644)
+	t2, err := m.CaptureTurn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A fresh turn opens on t2 and writes nothing yet: the previous turn stays.
+	refs, err := m.ResolveScopeSpec(Scope{Kind: ScopeTurn, TurnStart: t2.Ref, TurnOpen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs.From != t1.Ref || refs.To != t2.Ref {
+		t.Fatalf("open turn refs=%+v, want the finished pair", refs)
+	}
+	// Once settled, the same boundary is an empty turn.
+	refs, err = m.ResolveScopeSpec(Scope{Kind: ScopeTurn, TurnStart: t2.Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs.From != t2.Ref || refs.To != t2.Ref {
+		t.Fatalf("settled turn refs=%+v, want empty", refs)
+	}
+}
+
+func TestResolveTurnScopeHonorsTurnStart(t *testing.T) {
+	dir := newRepo(t)
+	m, _ := New(repo(t, dir), "s")
+	t1, err := m.CaptureTurn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o644)
+	t2, err := m.CaptureTurn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := m.ResolveScopeSpec(Scope{Kind: ScopeTurn, TurnStart: t1.Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs.From != t1.Ref || refs.To != t2.Ref {
+		t.Fatalf("boundary refs=%+v", refs)
+	}
+	// A boundary that no longer exists falls back to the newest pair.
+	refs, err = m.ResolveScopeSpec(Scope{Kind: ScopeTurn, TurnStart: "refs/review/s/t000099"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs.From != t1.Ref || refs.To != t2.Ref {
+		t.Fatalf("fallback refs=%+v", refs)
+	}
+	// A boundary at the newest snapshot is an empty diff, not a replay of the
+	// previous turn.
+	refs, err = m.ResolveScopeSpec(Scope{Kind: ScopeTurn, TurnStart: t2.Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs.From != t2.Ref || refs.To != t2.Ref {
+		t.Fatalf("empty-turn refs=%+v", refs)
+	}
+}

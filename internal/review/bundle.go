@@ -21,7 +21,11 @@ func (s *Service) BuildBundleScope(sp Scope) (wire.Bundle, error) {
 			comments = append(comments, c)
 		}
 	}
-	return bundle.Build(sp.Kind, view.Refs, comments, view.APIContracts), nil
+	var v *wire.Verdict
+	if latest, err := s.Store.LatestVerdict(s.Session); err == nil {
+		v = &latest
+	}
+	return bundle.BuildWithVerdict(sp.Kind, view.Refs, comments, view.APIContracts, v), nil
 }
 
 // BuildBundleWithCoverage appends the requirement coverage matrix to the
@@ -37,7 +41,11 @@ func (s *Service) BuildBundleWithCoverage(scope string, cov *wire.CoverageReport
 			comments = append(comments, c)
 		}
 	}
-	return bundle.BuildWithCoverage(scope, view.Refs, comments, view.APIContracts, cov), nil
+	var v *wire.Verdict
+	if latest, err := s.Store.LatestVerdict(s.Session); err == nil {
+		v = &latest
+	}
+	return bundle.BuildWithVerdictAndCoverage(scope, view.Refs, comments, view.APIContracts, cov, v), nil
 }
 
 func (s *Service) MarkSent(ids []string) error {

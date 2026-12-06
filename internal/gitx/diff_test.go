@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,49 @@ func TestTreeAndFileCaps(t *testing.T) {
 	b, err := r.ReadFileLines("HEAD", "bin.dat")
 	if err != nil || !b.Binary || len(b.Lines) != 0 {
 		t.Fatalf("binary file read: %+v err=%v", b, err)
+	}
+}
+
+func TestTreeFilesBatchProbeKeepsOrderAndFlags(t *testing.T) {
+	dir, r := fixtureRepo(t)
+	for i := 0; i < 40; i++ {
+		name := filepath.Join(dir, "many"+strconv.Itoa(i)+".txt")
+		if err := os.WriteFile(name, []byte("plain text\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "with space.txt"), []byte("a\x00b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	empty := make([]byte, 0)
+	if err := os.WriteFile(filepath.Join(dir, "empty.txt"), empty, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, dir, "add", ".")
+	testGit(t, dir, "commit", "-q", "-m", "many")
+
+	files, err := r.TreeFiles("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]TreeFile{}
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	if len(byPath) != len(files) {
+		t.Fatalf("duplicate paths: %d entries, %d unique", len(files), len(byPath))
+	}
+	for path, f := range byPath {
+		wantBinary := path == "with space.txt"
+		if f.Binary != wantBinary {
+			t.Fatalf("%s: binary=%v want %v", path, f.Binary, wantBinary)
+		}
+		if path != "with space.txt" && f.TooLarge {
+			t.Fatalf("%s: unexpected tooLarge", path)
+		}
+	}
+	if _, ok := byPath["empty.txt"]; !ok {
+		t.Fatal("empty blob dropped from the listing")
 	}
 }
 

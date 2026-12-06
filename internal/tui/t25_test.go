@@ -43,15 +43,25 @@ func TestRepoRelativePathIsConsistentAcrossHeadersQueueAndTree(t *testing.T) {
 	if !strings.Contains(queueRow, "pkg/b.go") {
 		t.Fatalf("queue row does not use the repo-relative path:\n%s", frame)
 	}
+	// The tree shows the directory chain in its own rows, so the file row
+	// carries only the base name instead of repeating the whole path.
 	filesW, _ := paneWidths(120, true, true)
-	foundTree := false
+	foundBase, foundFull := false, false
 	for _, line := range strings.Split(frame, "\n") {
-		if len(line) > filesW && strings.Contains(line[:filesW], "pkg/b.go") {
-			foundTree = true
-			break
+		if len(line) <= filesW {
+			continue
+		}
+		if strings.Contains(line[:filesW], "b.go") {
+			foundBase = true
+		}
+		if strings.Contains(line[:filesW], "pkg/b.go") {
+			foundFull = true
 		}
 	}
-	if !foundTree {
-		t.Fatalf("file tree does not use the repo-relative path:\n%s", frame)
+	if !foundBase {
+		t.Fatalf("file tree does not show the file base name:\n%s", frame)
+	}
+	if foundFull {
+		t.Fatalf("file tree repeats the directory path in the file row:\n%s", frame)
 	}
 }

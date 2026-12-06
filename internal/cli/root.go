@@ -19,6 +19,7 @@ import (
 	"reviewcli.dev/review/internal/review"
 	"reviewcli.dev/review/internal/rpc"
 	"reviewcli.dev/review/internal/snapshot"
+	"reviewcli.dev/review/internal/store"
 	"reviewcli.dev/review/internal/tui"
 	"reviewcli.dev/review/internal/wire"
 )
@@ -64,6 +65,24 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runFile(args[1:], stdout, stderr)
 	case "comment":
 		return runComment(args[1:], stdout, stderr)
+	case "verdict":
+		return runVerdict(args[1:], stdout, stderr)
+	case "show":
+		return runShow(args[1:], stdout, stderr)
+	case "list":
+		return runList(args[1:], stdout, stderr)
+	case "contracts":
+		return runAPI(positionalToScopeFlag(args[1:]), stdout, stderr)
+	case "turn", "session", "workingtree", "commit", "commits":
+		return runCockpitScope(cmd, args[1:], stdout, stderr)
+	case "save":
+		return runSave(args[1:], stdout, stderr)
+	case "start", "end":
+		return runBoundary(cmd, args[1:], stdout, stderr)
+	case "add", "update", "delete":
+		return runCommentVerb(cmd, args[1:], stdout, stderr)
+	case "prune":
+		return runClean(args[1:], stdout, stderr)
 	case "bundle":
 		return runBundle(args[1:], stdout, stderr)
 	case "coverage":
@@ -114,11 +133,19 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("snapshot", stderr)
 	session := addSessionFlag(fs, "default")
 	kind := fs.String("kind", "turn", "turn or workingtree (workspace alias)")
+	turnStart := fs.Bool("turn-start", false, "mark the snapshot as the start of the current turn")
+	turnEnd := fs.Bool("turn-end", false, "mark the current turn as settled")
 	if err := fs.Parse(args); err != nil {
 		writeError(stdout, "usage", err.Error(), "")
 		return 2
 	}
 	*kind = canonicalScope(*kind)
+	if *turnStart && *turnEnd {
+		return report(stdout, stderr, nil, usage("--turn-start and --turn-end are exclusive"))
+	}
+	if (*turnStart || *turnEnd) && *kind != snapshot.ScopeTurn {
+		return report(stdout, stderr, nil, usage("--turn-start/--turn-end only apply to the turn kind"))
+	}
 	repo, err := openRepo()
 	if err != nil {
 		return report(stdout, stderr, nil, err)
@@ -128,7 +155,25 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 		return report(stdout, stderr, nil, err)
 	}
 	snap, err := m.Capture(*kind)
-	return report(stdout, stderr, snap, err)
+	if err != nil {
+		return report(stdout, stderr, nil, err)
+	}
+	if *turnStart || *turnEnd {
+		// The turn boundary is a pointer, not a snapshot: record the current
+		// snapshot even when the capture itself was skipped, so an unchanged
+		// turn resolves to an empty diff instead of the previous one.
+		st := store.Open(repo.Root)
+		var err error
+		if *turnStart {
+			err = st.SaveTurnStart(*session, snap.Ref)
+		} else {
+			err = st.SaveTurnEnd(*session)
+		}
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+	}
+	return report(stdout, stderr, snap, nil)
 }
 
 func hasFlag(args []string, names ...string) bool {
@@ -458,6 +503,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	action := fs.String("action", "none", "headless action: send, cancel or none")
 	delivery := fs.String("delivery", wire.DeliverySend, "send, steer or followUp")
 	watch := fs.Bool("watch", false, "reload workingtree scope when the worktree changes")
+	keepOpen := fs.Bool("keep-open", false, "keep the cockpit open after send (side-pane mode)")
 	task := fs.String("task", "", "tsk task id: enables the T requirement-coverage overlay")
 	fs.Usage = func() { fmt.Fprint(stderr, tuiHelpText()) }
 	if err := fs.Parse(args); err != nil {
@@ -499,8 +545,15 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 	}
 	if !*headless {
 		finished := ""
-		err := tui.RunWithEditorWatch(svc, svc.Session, sp, *handoff, *delivery, func(a string) error {
+		opts := []tui.Option{tui.WithTask(*task)}
+		if *keepOpen {
+			opts = append(opts, tui.WithKeepOpen())
+		}
+		err := tui.RunWithEditorWatch(svc, svc.Session, sp, *handoff, *delivery, func(a string, active review.Scope) error {
 			finished = a
+			// The cockpit may have fallen back to another scope (an empty
+			// session, for example), so the handoff follows the active one.
+			sp = active
 			if *handoff != "" {
 				_, err := finishHandoff(svc, sp, *handoff, a, *delivery)
 				return err
@@ -508,7 +561,7 @@ func runTUIEntry(args []string, stdout, stderr io.Writer) int {
 			return nil
 		}, func(path string, line int) error {
 			return openEditor(svc.Repo.Root, path, line)
-		}, *watch, tui.WithTask(*task))
+		}, *watch, opts...)
 		if err != nil {
 			return report(stdout, stderr, nil, err)
 		}
@@ -710,6 +763,331 @@ func runComment(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+// runVerdict records and reads agent-led review verdicts. A verdict is the
+// conclusion of an agent review: the decision feeds the swe integration gate,
+// the severity counts drive the cap by class, and the bundle carries it to
+// the human adjudicating in the cockpit.
+func runVerdict(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return report(stdout, stderr, nil, usage("verdict needs record|get|list"))
+	}
+	sub := args[0]
+	args = args[1:]
+	switch sub {
+	case "record":
+		fs := newFlagSet("verdict record", stderr)
+		session := addSessionFlag(fs, "default")
+		scope := fs.String("scope", "turn", "turn, session, workingtree (workspace alias), commit or commits")
+		rev := fs.String("rev", "", "commit revision for the commit scope")
+		from := fs.String("from", "", "oldest revision for the commits scope")
+		to := fs.String("to", "", "newest revision for the commits scope")
+		decision := fs.String("decision", "", "pass or fix")
+		summary := fs.String("summary", "", "verdict summary")
+		author := fs.String("author", wire.AuthorAgent, "user or agent")
+		severity := fs.String("severity-json", "{}", "class counts: {\"critical\":N,\"high\":N,\"medium\":N,\"low\":N}")
+		if err := fs.Parse(reorderArgs(args, map[string]bool{
+			"--session": true, "-session": true, "--scope": true, "-scope": true,
+			"--rev": true, "-rev": true, "--from": true, "-from": true, "--to": true, "-to": true,
+			"--decision": true, "-decision": true, "--summary": true, "-summary": true,
+			"--author": true, "-author": true, "--severity-json": true, "-severity-json": true,
+		})); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		sp, err := scopeFromFlags(*scope, *rev, *from, *to)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		var sev map[string]int
+		if err := json.Unmarshal([]byte(*severity), &sev); err != nil {
+			return report(stdout, stderr, nil, usage("--severity-json must be an object of class counts"))
+		}
+		svc, err := newService(*session)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		refs := wire.Refs{From: *from, To: *to}
+		if *rev != "" {
+			refs = wire.Refs{To: *rev}
+		}
+		v, err := svc.RecordVerdict(review.VerdictInput{
+			Session: *session, Author: *author, Scope: sp.Kind, Refs: refs,
+			Decision: *decision, Summary: *summary, Severity: sev,
+		})
+		return report(stdout, stderr, v, err)
+	case "get":
+		fs := newFlagSet("verdict get", stderr)
+		session := addSessionFlag(fs, "default")
+		if err := fs.Parse(args); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		svc, err := newService(*session)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		v, err := svc.LatestVerdict()
+		return report(stdout, stderr, v, err)
+	case "list":
+		fs := newFlagSet("verdict list", stderr)
+		session := addSessionFlag(fs, "default")
+		if err := fs.Parse(args); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		svc, err := newService(*session)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		verdicts, err := svc.ListVerdicts()
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		return report(stdout, stderr, wire.Ack{OK: true, Message: fmt.Sprintf("%d verdicts", len(verdicts)), Verdicts: verdicts}, nil)
+	default:
+		return report(stdout, stderr, nil, usage("unknown verdict subcommand %q", sub))
+	}
+}
+
+// leadingPositionals returns the words before the first flag. The new verb
+// grammar is positional-first: "review commit REV --session S".
+func leadingPositionals(args []string) []string {
+	i := 0
+	for i < len(args) && !strings.HasPrefix(args[i], "-") {
+		i++
+	}
+	return args[:i]
+}
+
+// positionalToScopeFlag maps one leading positional scope word onto the
+// legacy --scope flag, for commands that still parse flags only.
+func positionalToScopeFlag(args []string) []string {
+	parts := leadingPositionals(args)
+	flags := args[len(parts):]
+	if len(parts) == 0 {
+		return flags
+	}
+	return append([]string{"--scope", parts[0]}, flags...)
+}
+
+// scopeFromPositionals builds a parameterised scope from positional words:
+// turn | session | workingtree | commit REV | commits FROM TO.
+func scopeFromPositionals(parts []string) (review.Scope, error) {
+	if len(parts) == 0 {
+		return scopeFromFlags("turn", "", "", "")
+	}
+	switch parts[0] {
+	case "turn", "session", "workingtree":
+		if len(parts) != 1 {
+			return review.Scope{}, usage("%s takes no positional arguments", parts[0])
+		}
+		return scopeFromFlags(parts[0], "", "", "")
+	case "commit":
+		if len(parts) != 2 {
+			return review.Scope{}, usage("commit needs REV")
+		}
+		return scopeFromFlags("commit", parts[1], "", "")
+	case "commits":
+		if len(parts) != 3 {
+			return review.Scope{}, usage("commits needs FROM TO")
+		}
+		return scopeFromFlags("commits", "", parts[1], parts[2])
+	default:
+		return review.Scope{}, usage("unknown scope %q (want turn, session, workingtree, commit REV or commits FROM TO)", parts[0])
+	}
+}
+
+// runCockpitScope opens the cockpit directly on a scope word:
+// review turn | review session | review workingtree | review commit REV |
+// review commits FROM TO. It reads as English: "review this commit".
+func runCockpitScope(kind string, args []string, stdout, stderr io.Writer) int {
+	parts := leadingPositionals(args)
+	flags := args[len(parts):]
+	tuiArgs := make([]string, 0, len(parts)+len(flags)+4)
+	switch kind {
+	case "commit":
+		if len(parts) != 1 {
+			return report(stdout, stderr, nil, usage("review commit needs REV"))
+		}
+		tuiArgs = append(tuiArgs, "--scope", "commit", "--rev", parts[0])
+	case "commits":
+		if len(parts) != 2 {
+			return report(stdout, stderr, nil, usage("review commits needs FROM TO"))
+		}
+		tuiArgs = append(tuiArgs, "--scope", "commits", "--from", parts[0], "--to", parts[1])
+	default:
+		if len(parts) != 0 {
+			return report(stdout, stderr, nil, usage("%s takes no positional arguments", kind))
+		}
+		tuiArgs = append(tuiArgs, "--scope", kind)
+	}
+	return runTUIEntry(append(tuiArgs, flags...), stdout, stderr)
+}
+
+// runShow is the read plane: one JSON document, or the raw patch when the
+// target is a scope and --json is absent.
+func runShow(args []string, stdout, stderr io.Writer) int {
+	parts := leadingPositionals(args)
+	flags := args[len(parts):]
+	if len(parts) == 0 {
+		parts = []string{"turn"}
+	}
+	switch parts[0] {
+	case "turn", "session", "workingtree", "commit", "commits":
+		sp, err := scopeFromPositionals(parts)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		fs := newFlagSet("show", stderr)
+		session := addSessionFlag(fs, "")
+		jsonOut := fs.Bool("json", false, "machine view instead of the raw patch")
+		if err := fs.Parse(flags); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		svc, err := newService(*session)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		if *jsonOut {
+			view, err := svc.OpenScopeSpec(sp)
+			return report(stdout, stderr, view, err)
+		}
+		patchText, err := svc.RawDiffScope(sp)
+		if err != nil {
+			fmt.Fprintln(stderr, "review:", err)
+			return 1
+		}
+		if _, err := io.WriteString(stdout, patchText); err != nil {
+			fmt.Fprintln(stderr, "review:", err)
+			return 1
+		}
+		return 0
+	case "verdict":
+		if len(parts) != 1 {
+			return report(stdout, stderr, nil, usage("show verdict takes no positional arguments"))
+		}
+		return runVerdict(append([]string{"get"}, flags...), stdout, stderr)
+	case "comment":
+		if len(parts) != 2 {
+			return report(stdout, stderr, nil, usage("show comment needs ID"))
+		}
+		svc, err := newService("default")
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		c, err := svc.Store.GetComment(parts[1])
+		return report(stdout, stderr, c, err)
+	case "tree":
+		if len(parts) != 2 {
+			return report(stdout, stderr, nil, usage("show tree needs REF"))
+		}
+		return runTree(append([]string{"--at", parts[1]}, flags...), stdout, stderr)
+	case "file":
+		if len(parts) != 2 {
+			return report(stdout, stderr, nil, usage("show file needs PATH and --at REF"))
+		}
+		return runFile(append(append([]string{}, flags...), parts[1]), stdout, stderr)
+	case "bundle":
+		inner := parts[1:]
+		sp, err := scopeFromPositionals(inner)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		bundleArgs := []string{"build", "--scope", sp.Kind}
+		if sp.Kind == review.ScopeCommit {
+			bundleArgs = append(bundleArgs, "--rev", sp.Rev)
+		}
+		if sp.Kind == review.ScopeCommits {
+			bundleArgs = append(bundleArgs, "--from", sp.From, "--to", sp.To)
+		}
+		return runBundle(append(bundleArgs, flags...), stdout, stderr)
+	default:
+		return report(stdout, stderr, nil, usage("unknown show target %q (want SCOPE, comment, tree, file or bundle)", parts[0]))
+	}
+}
+
+// runList is the collection plane: comments, verdicts, snapshots.
+func runList(args []string, stdout, stderr io.Writer) int {
+	parts := leadingPositionals(args)
+	flags := args[len(parts):]
+	if len(parts) == 0 {
+		return report(stdout, stderr, nil, usage("list needs comments, verdicts or snapshots"))
+	}
+	switch parts[0] {
+	case "comments":
+		return runComment(append([]string{"list"}, flags...), stdout, stderr)
+	case "verdicts":
+		return runVerdict(append([]string{"list"}, flags...), stdout, stderr)
+	case "snapshots":
+		if len(parts) != 1 {
+			return report(stdout, stderr, nil, usage("list snapshots takes no positional arguments"))
+		}
+		fs := newFlagSet("list snapshots", stderr)
+		session := addSessionFlag(fs, "")
+		if err := fs.Parse(flags); err != nil {
+			writeError(stdout, "usage", err.Error(), "")
+			return 2
+		}
+		svc, err := newService(*session)
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		turns, err := svc.Snapshots.TurnSnapshots()
+		if err != nil {
+			return report(stdout, stderr, nil, err)
+		}
+		if turns == nil {
+			turns = []wire.Snapshot{}
+		}
+		return report(stdout, stderr, wire.Ack{OK: true, Message: fmt.Sprintf("%d snapshots", len(turns)), Snapshots: turns}, nil)
+	default:
+		return report(stdout, stderr, nil, usage("unknown list target %q (want comments, verdicts or snapshots)", parts[0]))
+	}
+}
+
+// The mutation plane: save, start, end, add, update, delete, prune. Each one
+// writes .review/ state or snapshot refs; every other verb is read-only.
+
+// runSave persists a snapshot or a verdict.
+func runSave(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return report(stdout, stderr, nil, usage("save needs snapshot or verdict"))
+	}
+	obj, rest := args[0], args[1:]
+	switch obj {
+	case "snapshot":
+		if hasFlag(rest, "--turn-start", "-turn-start", "--turn-end", "-turn-end") {
+			return report(stdout, stderr, nil, usage("turn boundaries belong to start|end turn"))
+		}
+		return runSnapshot(rest, stdout, stderr)
+	case "verdict":
+		return runVerdict(append([]string{"record"}, rest...), stdout, stderr)
+	default:
+		return report(stdout, stderr, nil, usage("save needs snapshot or verdict, not %q", obj))
+	}
+}
+
+// runBoundary opens or closes the turn boundary.
+func runBoundary(verb string, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "turn" {
+		return report(stdout, stderr, nil, usage("%s needs turn", verb))
+	}
+	boundary := "--turn-start"
+	if verb == "end" {
+		boundary = "--turn-end"
+	}
+	return runSnapshot(append([]string{"--kind", "turn", boundary}, args[1:]...), stdout, stderr)
+}
+
+// runCommentVerb routes add|update|delete comment.
+func runCommentVerb(verb string, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "comment" {
+		return report(stdout, stderr, nil, usage("%s needs comment", verb))
+	}
+	return runComment(append([]string{verb}, args[1:]...), stdout, stderr)
+}
+
 func runClean(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("clean", stderr)
 	session := addSessionFlag(fs, "")
@@ -783,74 +1161,89 @@ Options:
   --handoff   write the handoff JSON atomically instead of printing markdown
   --delivery  send | steer | followUp (default send)
   --watch     reload workingtree scope when the worktree changes (debounced)
+              (turn and session scopes follow new snapshots on their own)
+  --keep-open keep the cockpit open after send (side-pane mode: the handoff
+              is delivered by a file poller, not by the exit code)
 
-The cockpit commit picker (t) lists the newest commits first: enter reviews one
+The cockpit commit picker (ctrl-c) lists the newest commits first: enter reviews one
 commit, space marks a range endpoint and enter reviews the inclusive range.
 `
 }
 
 func helpText() string {
-	return `review — review agent-authored changes
+	return `review - review agent-authored changes
 
-Usage:
+Queries (read-only, safe to pipe):
+  review [turn|session|workingtree] [--session S] [--handoff FILE]        cockpit
+  review commit REV [flags]                                              cockpit on one commit
+  review commits FROM TO [flags]                                         cockpit on a contiguous range
+  review show [SCOPE] [--json]                                           the change: raw patch, JSON view with --json
+  review show verdict [--session S]                                      the latest recorded verdict
+  review show comment ID                                                 one comment
+  review show tree REF                                                   one snapshot tree
+  review show file PATH --at REF [--side new|old]                        one file at a ref
+  review show bundle [SCOPE] [--task ID]                                 the delivery markdown
+  review list comments|verdicts|snapshots [--session S]
+  review coverage task ID [--markdown]
+  review coverage spec PATH [--from BASE --to HEAD] [--markdown]
+  review coverage issue REF [--markdown]
+  review coverage text PATH [--markdown]
+  review contracts [turn|session|workingtree] [--session S]              OpenAPI contract diff
   review version
-  review snapshot   [--session S] [--kind turn|workingtree]  (workspace alias)
-  review scope      <turn|session|workingtree> [--session S]
-  review scope      commit --rev REV [--session S]
-  review scope      commits --from REV --to REV [--session S]
-  review tree       --at REF
-  review file       PATH --at REF [--side new|old]
-  review comment    add|list|update|delete ...
-  review bundle     build --session S [--scope turn|session|workingtree]
-                    [--rev REV | --from REV --to REV] [--task ID]
-  review coverage   --task ID [--scope turn|session|workingtree] [--markdown]
-  review coverage   --issue REF [--title T] [--markdown]
-  review coverage   --spec PATH [--title T] [--markdown]
-  review coverage   --spec PATH --from BASE --to HEAD [--markdown]   (swe range)
-  review coverage   --text-file PATH [--title T] [--markdown]
-  review diff       [--scope turn|session|workingtree|commit|commits]  (raw patch)
-                    [--session S] [--rev REV | --from REV --to REV]
-  review api        [--scope turn|session|workingtree] [--session S]   (contract)
-  review clean      [--session S]
-  review rpc        --stdio
-  review            [--scope turn|session|workingtree] [--session S] [--handoff FILE]
-  review tui        same flags as review; --help shows the short form
 
-Scopes:
-  turn        previous turn snapshot -> current turn snapshot
-  session     first turn snapshot -> current turn snapshot
-  workingtree HEAD -> a workingtree snapshot captured when the scope opens
-  commit      first parent of REV -> REV (root commits diff against the empty tree)
-  commits     first parent of --from -> --to; inclusive, first-parent semantics
-              (the range must be contiguous: --from must be an ancestor of --to)
+Mutations (they write .review/ and snapshot refs):
+  review save snapshot [--kind turn|workingtree] [--session S]
+  review start turn [--session S]                                        open the turn boundary
+  review end turn [--session S]                                          close the turn boundary
+  review add comment --path P --ref REF --start N --body T [--author user|agent]
+  review update comment ID --body T
+  review delete comment ID
+  review save verdict --decision pass|fix [--summary T] [--severity-json S]
+                    [--scope turn|session|workingtree|commit|commits] [--rev REV | --from REV --to REV]
+  review prune [--session S]
 
-Every non-interactive command writes one JSON document to stdout, except
-review diff, which writes only the raw unified patch (pipe it to a pager).
+SCOPE = turn | session | workingtree | commit REV | commits FROM TO
+  commit REV     first parent of REV -> REV (root commits diff against the empty tree)
+  commits F T    first parent of FROM -> TO; inclusive, first-parent semantics
+                 (the range must be contiguous: FROM must be an ancestor of TO)
+
+Every query writes one JSON document to stdout, except:
+  review show [SCOPE] without --json writes the raw unified patch;
+  review coverage --markdown writes the markdown matrix.
 Diagnostics go to stderr. Exit codes: 0 ok, 1 error, 2 usage.
 The cockpit is the only interactive surface; its handoff file is the Pi contract.
 
+Transport (internal): review rpc --stdio
+
+Legacy aliases (hidden, one release): snapshot clean scope diff api tree file
+comment verdict bundle tui
+
 Cockpit keys:
   tab            cycle scope turn -> session -> workingtree -> turn
-  t              open the commit hashes picker (enter one commit, space+enter a range)
+  ctrl-c         open the commit hashes picker (enter one commit, space+enter a range)
   j/k            move down/up (files, content or queue)
+  pgup/pgdn      move ten lines in the content pane
+  esc            close the open overlay, or go back to the diff pane
   J/K            next/previous hunk, and ctrl+down/ctrl+up do the same
   {/}            previous/next changed file
   g/G            first/last line of the content
   /              search the scope; enter jumps, n/N move, esc clears
   [ / ]          previous/next comment
   enter          open the selected file and focus the diff pane
-  a              toggle agent notes (hidden by default)
-  v              cycle the layout stacked -> split -> none (file) -> auto
-  c              comment on the line or hunk header under the cursor
-  C              comment on the whole file
+  space          expand thread (comments overlay)
+  v              open the view menu: v layout, r reply visibility, esc cancel
+  vv             cycle the view: stacked -> split -> file -> auto
+  vr             toggle agent replies (hidden by default)
+  c              open the comment menu: c line/hunk, f file, x expand, esc cancel
+  cx             expand the comment under the cursor; repeat to walk the
+                 file-level comments, the diff footer shows the position
+  C              toggle the floating comments overlay
   e              toggle the explorer pane
   E              open $EDITOR at the current file and line
-  Q              toggle the floating comments overlay
   T              toggle the requirement coverage overlay (needs --task ID)
   x              delete the selected queued comment
   s              send (or print the bundle when there is no handoff file)
-  q              cancel
-`
+  q              cancel`
 }
 
 var _ = json.Valid

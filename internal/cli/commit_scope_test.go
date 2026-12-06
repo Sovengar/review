@@ -162,7 +162,7 @@ func TestHelpDocumentsCommitScopes(t *testing.T) {
 		t.Fatalf("exit=%d", code)
 	}
 	help := errb.String()
-	for _, want := range []string{"review scope      commit --rev REV", "review scope      commits --from REV --to REV", "--rev REV", "inclusive"} {
+	for _, want := range []string{"review commit REV", "review commits FROM TO", "--rev REV", "inclusive"} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("help missing %q:\n%s", want, help)
 		}

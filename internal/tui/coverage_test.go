@@ -48,7 +48,7 @@ func TestUpdateNavigationEditorAndQueueDelete(t *testing.T) {
 	m.Update(KeyMsg{Key: "k"})
 	m.Update(KeyMsg{Key: "up"})
 	m.State.HiddenQueue = true
-	m.Update(KeyMsg{Key: "Q"})
+	m.Update(KeyMsg{Key: "C"})
 	if m.State.Focus != PaneQueue {
 		t.Fatalf("focus=%v", m.State.Focus)
 	}
@@ -58,7 +58,7 @@ func TestUpdateNavigationEditorAndQueueDelete(t *testing.T) {
 	if len(svc.deleted) != 1 || svc.deleted[0] != "c1" {
 		t.Fatalf("deleted=%v", svc.deleted)
 	}
-	m.Update(KeyMsg{Key: "Q"})
+	m.Update(KeyMsg{Key: "C"})
 	if m.State.Focus != PaneContent {
 		t.Fatalf("focus=%v", m.State.Focus)
 	}
@@ -69,6 +69,7 @@ func TestUpdateNavigationEditorAndQueueDelete(t *testing.T) {
 	m.State.FileCursor = 0
 	m.Update(KeyMsg{Key: "enter"})
 	m.Update(KeyMsg{Key: "c"})
+	m.Update(KeyMsg{Key: "c"})
 	m.Update(KeyMsg{Key: "a"})
 	m.Update(KeyMsg{Key: "b"})
 	m.Update(KeyMsg{Key: "backspace"})
@@ -76,6 +77,7 @@ func TestUpdateNavigationEditorAndQueueDelete(t *testing.T) {
 	if m.State.Editor || m.State.EditorText != "" {
 		t.Fatalf("editor=%v text=%q", m.State.Editor, m.State.EditorText)
 	}
+	m.Update(KeyMsg{Key: "c"})
 	m.Update(KeyMsg{Key: "c"})
 	m.Update(KeyMsg{Key: "o"})
 	m.Update(KeyMsg{Key: "k"})
@@ -155,7 +157,7 @@ func TestLineModeAndRunFallback(t *testing.T) {
 	os.Stdin, os.Stdout, os.Stderr = in, stdout, stderr
 	svc, _ := fixture(t)
 	called := false
-	err := Run(svc, "s", review.ScopeOf("turn"), "h", wire.DeliverySend, func(action string) error {
+	err := Run(svc, "s", review.ScopeOf("turn"), "h", wire.DeliverySend, func(action string, _ review.Scope) error {
 		called = true
 		return nil
 	})

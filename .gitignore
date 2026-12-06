@@ -1,2 +1,10 @@
 .review/
 bin/
+# Local build and measurement artifacts. The two committed baselines
+# (.mutation-allowlist, .mutation-timeouts) are NOT here on purpose: the gate
+# compares against what the repository says, never against what a machine measured.
+coverage.out
+report.json
+.mutation-run.log
+.mutation-scope.txt
+.mutation-budget.txt
